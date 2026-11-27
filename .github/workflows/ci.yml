@@ -1,0 +1,29 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.17"
+      - name: Install host tools
+        run: sudo apt-get update && sudo apt-get install -y fwup squashfs-tools
+      - name: Fetch dependencies
+        run: mix deps.get
+      - name: Check formatting
+        run: mix format --check-formatted
+      - name: Build the Hex package
+        run: mix hex.build
+      - name: Shell syntax
+        run: |
+          sh -n scripts/build-flash-images.sh
+          sh -n scripts/create-boot-img.sh
+          sh -n tool/flash-image.sh
+          sh -n tool/flash-on-linux.sh
+          sh -n tool/uz801-ota.sh
+          sh -n rootfs_overlay/usr/sbin/uz801-bringup

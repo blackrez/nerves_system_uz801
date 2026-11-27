@@ -1,0 +1,127 @@
+# Kernel config fragment for nerves_system_uz801.
+#
+# The base is linux-6.6.defconfig: the running OpenStick kernel's
+# /proc/config.gz (postmarketOS's msm8916 config), saved untouched. Buildroot
+# merges this fragment on top and runs olddefconfig, so anything whose
+# dependencies are unmet is dropped rather than breaking the build.
+
+# --- Filesystems needed before any module can load -------------------------
+#
+# The initramfs carries no modules: kernel + initramfs + DTB must fit the
+# 50 MiB lk2nd loads them into. squashfs is the rootfs, f2fs the application
+# data that erlinit mounts before anything runs modprobe. The boot slots are
+# ext2, mounted by the ext4 driver (EXT4_USE_FOR_EXT2 is already set).
+CONFIG_SQUASHFS=y
+CONFIG_SQUASHFS_LZ4=y
+CONFIG_SQUASHFS_ZLIB=y
+CONFIG_SQUASHFS_FILE_DIRECT=y
+CONFIG_F2FS_FS=y
+CONFIG_BLK_DEV_DM=y
+CONFIG_RD_GZIP=y
+
+# --- USB networking --------------------------------------------------------
+#
+# Use the same configfs gadget as OpenStick Debian: CDC-ECM on usb0 and
+# RNDIS on usb1. The legacy g_ether gadget does not bring the UZ801's UDC
+# up reliably; the configfs gadget is created after the UDC/extcon is ready
+# (see rootfs_overlay/usr/sbin/uz801-bringup).
+# g_ether must stay DISABLED: it is bound by the kernel at boot and takes the
+# single UDC, so the configfs gadget created by uz801-bringup then fails to
+# bind ("failed to bind gadget" = red x3 on the LEDs). It was briefly enabled
+# as a diagnostic and that is what blocked the configfs path.
+# CONFIG_USB_ETH is not set
+# CONFIG_USB_ETH_RNDIS is not set
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_ECM=y
+CONFIG_USB_CONFIGFS_RNDIS=y
+CONFIG_USB_LIBCOMPOSITE=y
+CONFIG_USB_F_ECM=y
+CONFIG_USB_F_RNDIS=y
+CONFIG_CONFIGFS_FS=y
+
+# --- Networking ------------------------------------------------------------
+#
+# IPv6 is built in: VintageNet and mdns_lite expect it without a modprobe.
+CONFIG_IPV6=y
+# CONFIG_IPV6_SIT is not set
+CONFIG_MPTCP=y
+
+# --- Reliability -----------------------------------------------------------
+CONFIG_WATCHDOG_NOWAYOUT=y
+CONFIG_PANIC_TIMEOUT=10
+CONFIG_SCHED_AUTOGROUP=y
+CONFIG_SLAB_FREELIST_RANDOM=y
+CONFIG_FANOTIFY=y
+
+# --- Filesystem defaults ---------------------------------------------------
+CONFIG_NLS_DEFAULT="utf8"
+
+# --- No display on a USB dongle --------------------------------------------
+# The UZ801 has no panel. Dropping DRM/FB/logo also removes hundreds of
+# per-panel modules from the build and the rootfs.
+# CONFIG_DRM is not set
+# CONFIG_FB is not set
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
+# CONFIG_LOGO is not set
+
+# --- Boot image format -----------------------------------------------------
+# lk2nd boots the plain arm64 Image. The postmarketOS config enables the
+# generic EFI zboot wrapper, which needs `hexdump` on the build host and
+# produces vmlinuz.efi; neither is used here.
+# CONFIG_EFI_ZBOOT is not set
+
+# --- postmarketOS userspace support that Nerves does not use --------------
+# CONFIG_ANDROID_BINDER_IPC is not set
+# CONFIG_ZRAM is not set
+
+# --- Debugging -------------------------------------------------------------
+# debugfs, dynamic debug, magic SysRq and pstore stay: the radios are still
+# being brought up. The heavier tracing stays out.
+# CONFIG_FTRACE is not set
+# CONFIG_KPROBES is not set
+# CONFIG_DEBUG_PREEMPT is not set
+# CONFIG_KALLSYMS_ALL is not set
+# CONFIG_LOCALVERSION_AUTO is not set
+
+# --- Module signing --------------------------------------------------------
+# Modules ship inside the read-only squashfs and there is no secure boot.
+# CONFIG_MODULE_SIG is not set
+# CONFIG_SECURITY_LOCKDOWN_LSM is not set
+# CONFIG_SECURITY_LOCKDOWN_LSM_EARLY is not set
+
+# --- Wi-Fi regulatory database ---------------------------------------------
+#
+# cfg80211 and mac80211 must be MODULES. Built in (=y) they initialise at ~0.9 s
+# and request /lib/firmware/regulatory.db before any root filesystem exists;
+# the load fails with -ENOENT and cfg80211 caches that failure for the rest of
+# the boot, leaving the world regulatory domain in force — which disables the
+# 5 GHz channels this device's Wi-Fi has to use. As modules they load from
+# uz801-bringup after the ext4 root is mounted, so the database is found.
+CONFIG_CFG80211=m
+CONFIG_MAC80211=m
+
+# The signed-database requirement is dropped: Buildroot ships a current
+# wireless-regdb whose signing key postdates the built-in keyring in kernel
+# 6.6, so cfg80211 rejects it ("loaded regulatory.db is malformed or signature
+# is missing/invalid") and 5 GHz stays disabled. The database here is produced
+# by our own build, so accepting it unsigned is the intended trade-off. The
+# ONUS symbol only unlocks the prompt; nothing else changes.
+# CFG80211_REQUIRE_SIGNED_REGDB is only *promptable* when
+# CFG80211_CERTIFICATION_ONUS is set ("bool ... if CFG80211_CERTIFICATION_ONUS"),
+# otherwise it defaults to y and the "is not set" line below is ignored.
+# EXPERT unlocks CFG80211_CERTIFICATION_ONUS ("depends on EXPERT"), which in
+# turn is the only way to make CFG80211_REQUIRE_SIGNED_REGDB promptable.
+CONFIG_EXPERT=y
+CONFIG_CFG80211_CERTIFICATION_ONUS=y
+# CONFIG_CFG80211_REQUIRE_SIGNED_REGDB is not set
+
+# --- IPv4 routing ----------------------------------------------------------
+#
+# VintageNet's RouteManager inserts routes with metrics/multiple tables so that
+# two interfaces (usb0 and wlan0) can coexist. Without advanced routing the
+# kernel answers ENOTSUP ("RTNETLINK answers: Operation not supported"), the
+# RouteManager dies, and the recovery deauthenticates wlan0 right after it
+# associates (observed with delay-less DHCP succeeding first).
+CONFIG_IP_ADVANCED_ROUTER=y
+CONFIG_IP_MULTIPLE_TABLES=y
+CONFIG_IP_ROUTE_MULTIPATH=y

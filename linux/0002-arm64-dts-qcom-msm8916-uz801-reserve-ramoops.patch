@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nerves_system_uz801 <nerves@localhost>
+Date: Wed, 25 Nov 2026 00:00:00 +0100
+Subject: [PATCH] arm64: dts: qcom: msm8916-uz801: reserve a pstore/ramoops area
+
+The UZ801 is a headless dongle: ttyMSM0 lives on test pads nobody can reach
+in normal use, there is no battery-backed clock to date a boot, and dmesg only
+ever covers the running boot. A reset therefore leaves almost no evidence, and
+/sys/fs/pstore stays empty because the kernel has nowhere to put a panic or the
+console output (CONFIG_PSTORE / PSTORE_RAM / PSTORE_CONSOLE are all enabled,
+but no ramoops region is described).
+
+Carve out 1 MiB at 0x9a000000 and hand it to ramoops. That address is inside
+RAM (memory@80000000, 512 MiB), above the firmware regions ending at
+0x8c8fffff, and below the block lk2nd reserves from 0x9a4c0000, so nothing
+else claims it. ramoops keeps a 512 KiB console log and a 128 KiB record of
+oops/panic text there; both survive a panic, a watchdog bite or a power cycle
+for as long as DRAM contents do, and show up as console-ramoops-0 /
+dmesg-ramoops-0 in /sys/fs/pstore on the following boot.
+
+Not marked no-map: ramoops maps the region itself.
+---
+ arch/arm64/boot/dts/qcom/msm8916-yiming-uz801v3.dts | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8916-yiming-uz801v3.dts b/arch/arm64/boot/dts/qcom/msm8916-yiming-uz801v3.dts
+--- a/arch/arm64/boot/dts/qcom/msm8916-yiming-uz801v3.dts
++++ b/arch/arm64/boot/dts/qcom/msm8916-yiming-uz801v3.dts
+@@ -9,6 +9,21 @@
+ 	compatible = "yiming,uz801-v3", "qcom,msm8916";
+ };
+ 
++/*
++ * pstore/ramoops: keeps the tail of the kernel console and any oops/panic
++ * text across a reset, so a headless unit that rebooted by itself can still
++ * explain why on the next boot (see /sys/fs/pstore).
++ */
++&{/reserved-memory} {
++	ramoops@9a000000 {
++		compatible = "ramoops";
++		reg = <0x0 0x9a000000 0x0 0x100000>;
++		record-size = <0x20000>;
++		console-size = <0x80000>;
++		pmsg-size = <0x20000>;
++	};
++};
++
+ &button_restart {
+ 	gpios = <&tlmm 23 GPIO_ACTIVE_LOW>;
+ };
+-- 
+2.39.2

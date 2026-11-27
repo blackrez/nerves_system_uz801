@@ -1,0 +1,415 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Nabil Servais
+#
+# SPDX-License-Identifier: Apache-2.0
+# Create the same configfs USB gadget OpenStick Debian used: CDC-ECM on usb0
+# and RNDIS on usb1. erlinit runs this before Erlang, so VintageNetDirect
+# finds usb0.
+#
+# This script only executes after the kernel has mounted the root filesystem,
+# so it doubles as a boot-stage display on the RGB LEDs:
+#
+#   3 slow green blinks   bringup started (kernel mounted root, erlinit ran)
+#   1 red blink           configfs is not available under /sys/kernel/config
+#   2 red blinks          no UDC registered (ci_hdrc/PHY did not probe)
+#   3 red blinks          writing the UDC failed
+#   solid blue            gadget bound to the UDC
+
+set -u
+
+# Everything this script does is appended to /diag.log on the (writable) ext4
+# root, so the device can report failures without a console. lk2nd exposes
+# `max-fetch-size`, so the log comes back with:
+#   fastboot fetch rootfs fetched.img     # then read /diag.log with debugfs
+DIAG=/diag.log
+: > "$DIAG"
+
+# /diag.log only ever describes the running boot, and /root is what survives a
+# reset, so keep a reset history here: one block per boot with the kernel's own
+# boot time, the watchdog's reset verdict and whatever pstore collected (the
+# ramoops region in the system DTS keeps the previous boot's console/panic).
+BOOTS=/root/boots.log
+boot_record() {
+    if [ -f "$BOOTS" ] && [ "$(wc -c < "$BOOTS")" -gt 65536 ]; then
+        mv -f "$BOOTS" "$BOOTS.1"
+    fi
+    {
+        echo "=== boot $(date -u '+%Y-%m-%dT%H:%M:%SZ') ==="
+        echo "btime: $(awk '/^btime/ {print $2}' /proc/stat) uptime: $(cut -d' ' -f1 /proc/uptime)s"
+        echo "watchdog bootstatus: $(cat /sys/class/watchdog/watchdog0/bootstatus 2>/dev/null || echo absent)"
+        echo "pstore: $(ls /sys/fs/pstore 2>/dev/null | tr '\n' ' ')"
+        for _f in /root/ring.log /root/health.log; do
+            [ -f "$_f" ] && echo "previous $_f: $(wc -c < "$_f") bytes, last line: $(tail -n 1 "$_f" 2>/dev/null)"
+        done
+    } >> "$BOOTS" 2>/dev/null
+}
+boot_record
+
+# --- grow the rootfs to fill its partition --------------------------------
+# The flashable rootfs is a 192 MiB ext4 image: it has to stay under lk2nd's
+# 256 MiB `max-download-size` to flash in one transfer. The slot's partition is
+# 1.65 GiB though (see docs/STATUS.md), and nothing ever grew the filesystem on
+# device, which left ~13 MiB free — too little for /root logs and credentials,
+# and far too little to stage an update image. Grow it once per freshly flashed
+# image; the marker lives on the filesystem itself, so reflashing (which lays
+# down a 192 MiB image again) re-triggers it.
+fs_grow() {
+    _rootdev=$(sed -n 's/.* root=\([^ ]*\).*/\1/p' /proc/cmdline)
+    case "$_rootdev" in
+        /dev/mmcblk0p14|/dev/mmcblk0p16) ;;
+        *) echo "uz801-bringup: fs: root device $_rootdev is not a slot; not growing"; return 0 ;;
+    esac
+
+    if [ -f /root/.fs-grown ]; then
+        return 0
+    fi
+
+    for _rz in /sbin/resize2fs /usr/sbin/resize2fs; do
+        [ -x "$_rz" ] && break
+        _rz=""
+    done
+    if [ -z "$_rz" ]; then
+        echo "uz801-bringup: fs: no resize2fs on the image; leaving $_rootdev as is"
+        return 0
+    fi
+
+    echo "uz801-bringup: fs: growing $_rootdev to fill its partition with $_rz"
+    "$_rz" "$_rootdev" 2>&1 | tail -2
+    touch /root/.fs-grown
+    df -h / | tail -1
+}
+
+dump_diag() {
+    {
+        echo "=== diag: $* ==="
+        echo "--- udc class ---"
+        ls -l /sys/class/udc 2>&1
+        for _u in /sys/class/udc/*; do
+            [ -e "$_u" ] || continue
+            echo "$_u state=$(cat "$_u/state" 2>&1)"
+        done
+        echo "--- gadget tree ---"
+        find /sys/kernel/config/usb_gadget -maxdepth 3 2>&1 | head -60
+        echo "--- dmesg tail ---"
+        dmesg 2>&1 | tail -60
+        echo "=== end ==="
+    } >> "$DIAG" 2>&1
+}
+trap 'dump_diag exit' EXIT
+
+exec >>"$DIAG" 2>&1
+set -x
+
+fs_grow
+
+led_set() {
+    for p in /sys/class/leds/*$1*/brightness; do
+        [ -e "$p" ] || continue
+        echo "$2" > "$p" 2>/dev/null || true
+    done
+}
+
+led_blink() {
+    _n=${2:-1}
+    while [ "$_n" -gt 0 ]; do
+        led_set "$1" 1
+        sleep 1
+        led_set "$1" 0
+        sleep 1
+        _n=$((_n - 1))
+    done
+}
+
+log() {
+    echo "uz801-bringup: $*"
+    [ -w /dev/kmsg ] && echo "uz801-bringup: $*" > /dev/kmsg 2>/dev/null
+    return 0
+}
+
+# Start from a known state, then announce that userspace is alive.
+led_set red 0
+led_set green 0
+led_set blue 0
+led_blink green 3
+
+G=/sys/kernel/config/usb_gadget/dual
+
+# erlinit is meant to mount configfs, but do not depend on it.
+mkdir -p /sys/kernel/config 2>/dev/null || true
+mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
+
+if [ ! -d /sys/kernel/config/usb_gadget ]; then
+    log "configfs is not available at /sys/kernel/config"
+    led_blink red 1
+    exit 0
+fi
+
+if [ -d "$G" ]; then
+    log "gadget already present"
+    led_set blue 1
+    exit 0
+fi
+
+mkdir -p "$G" || { log "cannot create $G"; led_blink red 1; exit 0; }
+echo 0x1d6b > "$G/idVendor"
+echo 0x0104 > "$G/idProduct"
+echo 0x0100 > "$G/bcdDevice"
+echo 0x0200 > "$G/bcdUSB"
+
+mkdir -p "$G/strings/0x409"
+echo "Nerves UZ801" > "$G/strings/0x409/product"
+echo "0123456789" > "$G/strings/0x409/serialnumber"
+echo "Nerves" > "$G/strings/0x409/manufacturer"
+
+mkdir -p "$G/configs/c.1/strings/0x409"
+echo "CDC ECM + RNDIS" > "$G/configs/c.1/strings/0x409/configuration"
+echo 250 > "$G/configs/c.1/MaxPower"
+echo 0x80 > "$G/configs/c.1/bmAttributes"
+
+# ECM only, with explicit MAC addresses. Composing ECM and RNDIS into a single
+# configuration leaves the host in the "addressed" UDC state: it assigns an
+# address, then never accepts the configuration. A single, fully specified
+# function is the composition that enumerates.
+mkdir -p "$G/functions/ecm.usb0"
+echo 02:1a:11:00:00:01 > "$G/functions/ecm.usb0/dev_addr"
+echo 02:1a:11:00:00:02 > "$G/functions/ecm.usb0/host_addr"
+ln -s "$G/functions/ecm.usb0" "$G/configs/c.1/ecm.usb0" 2>/dev/null || true
+
+# The UDC may appear after this script starts (PHY/regulator/extcon probe).
+udc=""
+i=0
+while [ "$i" -lt 30 ]; do
+    for u in /sys/class/udc/*; do
+        [ -e "$u" ] || continue
+        udc=${u##*/}
+        break
+    done
+    [ -n "$udc" ] && break
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ -z "$udc" ]; then
+    log "no UDC after 30 s; USB stays off"
+    led_blink red 2
+    exit 0
+fi
+
+if echo "$udc" > "$G/UDC" 2>/dev/null; then
+    log "gadget bound to $udc"
+    led_set blue 1
+    # Report the controller's own view of the link, which is what decides
+    # whether the host can enumerate us:
+    #   1 green  not attached (no VBUS/session seen)
+    #   2 green  powered
+    #   3 green  default
+    #   4 green  addressed
+    #   5 green  configured  (the host has enumerated the gadget)
+    #   1 red    unknown state
+    sleep 2
+    _state=$(cat "/sys/class/udc/$udc/state" 2>/dev/null)
+    log "udc state: ${_state:-unknown}"
+    case "${_state:-}" in
+        "not attached") led_blink green 1 ;;
+        "powered")      led_blink green 2 ;;
+        "default")      led_blink green 3 ;;
+        "addressed")    led_blink green 4 ;;
+        "configured")   led_blink green 5 ;;
+        *)              led_blink red 1 ;;
+    esac
+else
+    log "failed to bind gadget to $udc"
+    led_blink red 3
+fi
+
+# --- Wi-Fi: WCNSS remoteproc + wcn36xx --------------------------------------
+#
+# The WCNSS firmware lives on the stock partitions, not in this rootfs:
+#   /mnt/modem/image/wcnss.mdt + wcnss.b*        (vfat, read-only, noexec)
+#   /mnt/persist/WCNSS_qcom_wlan_nv.bin          (ext4, read-only)
+# wcnss_ctrl/wcnss_pil request these by name through firmware_class, and the
+# filesystem is rw, so copy them to /lib/firmware rather than symlinking into
+# a noexec mount. `wcn36xx` then reads the NV blob from wlan/prima/.
+wifi_bringup() {
+    if [ ! -d /mnt/modem/image ]; then
+        log "no /mnt/modem/image; skipping Wi-Fi"
+        return 0
+    fi
+
+    mkdir -p /lib/firmware/wlan/prima
+    n=0
+    for f in /mnt/modem/image/wcnss.*; do
+        [ -e "$f" ] || continue
+        cp -f "$f" /lib/firmware/ 2>/dev/null && n=$((n + 1))
+    done
+    log "staged $n wcnss firmware files"
+
+    if [ -f /mnt/persist/WCNSS_qcom_wlan_nv.bin ]; then
+        cp -f /mnt/persist/WCNSS_qcom_wlan_nv.bin /lib/firmware/wlan/prima/ 2>/dev/null \
+            && log "staged WCNSS_qcom_wlan_nv.bin"
+    else
+        log "no WCNSS_qcom_wlan_nv.bin on persist"
+    fi
+
+    modprobe qcom_wcnss_pil 2>&1
+    log "modprobe qcom_wcnss_pil -> $?"
+    modprobe wcn36xx 2>&1
+    log "modprobe wcn36xx -> $?"
+
+    # Give the remoteproc a moment to come up before reporting.
+    i=0
+    while [ "$i" -lt 10 ]; do
+        [ -d /sys/class/net/wlan0 ] && break
+        sleep 1
+        i=$((i + 1))
+    done
+
+    if [ -d /sys/class/net/wlan0 ]; then
+        log "wlan0 present: $(cat /sys/class/net/wlan0/address 2>/dev/null)"
+        # wcn36xx power save is unreliable and drops the association; turn it
+        # off here, before VintageNet starts managing the interface.
+        iw dev wlan0 set power_save off 2>&1
+        log "wlan0 power_save: $(iw dev wlan0 get power_save 2>/dev/null)"
+    else
+        log "wlan0 did not appear"
+        ls -l /sys/class/remoteproc 2>&1
+        dmesg | tail -20
+    fi
+}
+
+wifi_bringup
+
+# --- Modem: Q6 MSS remoteproc ----------------------------------------------
+#
+# The modem firmware lives on the stock `modem` partition (vfat, noexec):
+#   modem.mdt + modem.b*   firmware segments loaded by qcom_q6v5_mss
+#   mba.mbn                the MSS boot authenticator
+# Stage them into /lib/firmware and load the driver. The remoteproc is then
+# STARTED by rmtfs (-s), which ex_rmtfs runs from the release once udev has
+# enumerated the EFS partitions: the modem cannot read its filesystem before
+# rmtfs answers, so rmtfs owns the start/stop ordering.
+modem_bringup() {
+    if [ ! -d /mnt/modem/image ]; then
+        log "no /mnt/modem/image; skipping modem"
+        return 0
+    fi
+
+    n=0
+    for f in /mnt/modem/image/modem.* /mnt/modem/image/mba.mbn; do
+        [ -e "$f" ] || continue
+        cp -f "$f" /lib/firmware/ 2>/dev/null && n=$((n + 1))
+    done
+    log "staged $n modem firmware files"
+
+    modprobe qcom_q6v5_mss 2>&1
+    log "modprobe qcom_q6v5_mss -> $?"
+
+    # rmnet provides the data interfaces vintage_net_qmi configures. It is
+    # built as a module, so load it with the modem driver.
+    modprobe rmnet 2>&1
+    log "modprobe rmnet -> $?"
+
+    if [ -d /sys/class/remoteproc ]; then
+        for r in /sys/class/remoteproc/*; do
+            [ -e "$r" ] || continue
+            echo "remoteproc ${r##*/} name=$(cat "$r/name" 2>/dev/null) state=$(cat "$r/state" 2>/dev/null)"
+        done
+    else
+        log "no /sys/class/remoteproc"
+    fi
+}
+
+modem_bringup
+
+# These files live on the root filesystem, so reflashing rootfs.ext4 removes
+# them. Say so once at boot instead of leaving it to guesswork later.
+for f in /root/wifi-station.conf /root/modem-apn.conf; do
+    if [ -f "$f" ]; then
+        log "present: $f"
+    else
+        log "missing: $f (see ${f}.example)"
+    fi
+done
+
+# --- A/B trial and rollback ------------------------------------------------
+# lk2nd boots the first ext2 partition that holds a kernel, so an update retires
+# the previous slot's kernel and relies on this slot confirming itself: the
+# application writes /root/boot_ok once it is up. Until then every boot is a
+# trial; after AB_MAX_TRIALS the previous slot's kernel — saved into this rootfs
+# at /root/rollback by HelloUz801.Ota — is put back, this slot retires itself and
+# the board reboots into the slot that was working.
+AB_MAX_TRIALS=3
+
+ab_boot_device() {
+    case "$(sed -n 's/.* root=\([^ ]*\).*/\1/p' /proc/cmdline)" in
+        /dev/mmcblk0p14) echo /dev/mmcblk0p13 ;;
+        /dev/mmcblk0p16) echo /dev/mmcblk0p15 ;;
+        *) echo "" ;;
+    esac
+}
+
+ab_other_boot_device() {
+    case "$(cat /root/rollback/slot 2>/dev/null)" in
+        a) echo /dev/mmcblk0p13 ;;
+        b) echo /dev/mmcblk0p15 ;;
+        *) echo "" ;;
+    esac
+}
+
+ab_trial() {
+    _bootdev=$(ab_boot_device)
+    if [ -z "$_bootdev" ]; then
+        log "ab: root device is not a known slot; skipping trial logic"
+        return 0
+    fi
+
+    if [ -f /root/boot_ok ]; then
+        log "ab: slot confirmed ($(head -n 1 /root/boot_ok 2>/dev/null))"
+        return 0
+    fi
+
+    _trials=$(cat /root/boot-trials 2>/dev/null || echo 0)
+    case "$_trials" in ''|*[!0-9]*) _trials=0 ;; esac
+    _trials=$((_trials + 1))
+    echo "$_trials" > /root/boot-trials
+    log "ab: trial boot $_trials/$AB_MAX_TRIALS on $_bootdev"
+
+    if [ "$_trials" -le "$AB_MAX_TRIALS" ]; then
+        return 0
+    fi
+
+    _other=$(ab_other_boot_device)
+    if [ -z "$_other" ] || [ ! -f /root/rollback/Image.gz ]; then
+        log "ab: trial failed and no rollback image in /root/rollback; staying put"
+        return 0
+    fi
+    if [ "$_other" = "$_bootdev" ]; then
+        # /root/rollback names this very slot: restoring it would copy the kernel
+        # onto itself and then retire the only kernel left, so do nothing.
+        log "ab: rollback target $_other is this slot; refusing to retire both kernels"
+        return 0
+    fi
+
+    log "ab: trial failed -> restoring previous slot kernel to $_other"
+    mkdir -p /root/.ab-mnt
+    if ! mount -t ext2 "$_other" /root/.ab-mnt; then
+        log "ab: could not mount $_other for the rollback"
+        return 0
+    fi
+    mkdir -p /root/.ab-mnt/extlinux
+    cp -f /root/rollback/Image.gz /root/.ab-mnt/Image.gz
+    cp -f /root/rollback/extlinux/extlinux.conf /root/.ab-mnt/extlinux/extlinux.conf
+    umount /root/.ab-mnt
+
+    if mount -t ext2 "$_bootdev" /root/.ab-mnt; then
+        rm -f /root/.ab-mnt/Image.gz
+        umount /root/.ab-mnt
+    fi
+
+    log "ab: rolling back to $_other, rebooting"
+    reboot
+}
+
+ab_trial
+
+exit 0

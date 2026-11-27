@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nerves_system_uz801 <nerves@localhost>
+Date: Sun, 23 Nov 2026 00:00:00 +0100
+Subject: [PATCH] arm64: dts: qcom: msm8916-ufi: static USB device role, keep VBUS
+
+The UZ801 family are USB dongles: their only USB port is a device port, and
+nothing on the board ever acts as a USB host.
+
+Upstream leaves the chipidea controller in "otg" with a usb-role-switch and no
+role-switch-default-mode, so the role depends entirely on the PM8916 VBUS
+extcon and never settles: the gadget binds (configfs accepts the UDC write)
+but /sys/class/udc/ci_hdrc.0/state stays "not attached", so the controller
+never asserts D+ and the host sees nothing.
+
+Pin the role with dr_mode = "peripheral" but KEEP the extcon on both the
+controller and the PHY: the extcon is what tells chipidea and the ULPI PHY
+that VBUS is present. Removing it (an earlier attempt) leaves the UDC
+permanently "not attached" even with the gadget bound.
+---
+ arch/arm64/boot/dts/qcom/msm8916-ufi.dtsi | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8916-ufi.dtsi b/arch/arm64/boot/dts/qcom/msm8916-ufi.dtsi
+--- a/arch/arm64/boot/dts/qcom/msm8916-ufi.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8916-ufi.dtsi
+@@ -104,8 +104,8 @@
+ &usb {
+ 	extcon = <&pm8916_usbin>;
+-	usb-role-switch;
++	dr_mode = "peripheral";
+ 
+ 	status = "okay";
+ };
+ 
+ &usb_hs_phy {
+ 	extcon = <&pm8916_usbin>;
+ };
+-- 
+2.39.2

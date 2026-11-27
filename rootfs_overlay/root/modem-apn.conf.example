@@ -1,0 +1,15 @@
+# Cellular data settings for this UZ801.
+#
+# Copy this file to /root/modem-apn.conf and set your operator's APN. The file
+# is on the root filesystem, so reflashing rootfs.ext4 removes it.
+#
+# A data call needs a SIM in the slot. Common French APNs:
+#   orange     Orange / Sosh
+#   slf        SFR / RED
+#   ebouygues  Bouygues
+#   free       Free Mobile
+#
+# The modem itself is started by /usr/sbin/uz801-bringup (qcom_q6v5_mss plus
+# rmtfs); this file only selects the data call.
+
+# apn=orange

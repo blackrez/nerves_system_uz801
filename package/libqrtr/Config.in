@@ -1,0 +1,7 @@
+config BR2_PACKAGE_LIBQRTR
+	bool "libqrtr"
+	help
+	  Userspace library for Qualcomm's QRTR (IPC router) used to talk to
+	  the modem and WCNSS remoteprocs. rmtfs links against it.
+
+	  https://github.com/linux-msm/qrtr

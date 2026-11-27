@@ -1,0 +1,12 @@
+config BR2_PACKAGE_RMTFS
+	bool "rmtfs"
+	depends on BR2_USE_MMU
+	select BR2_PACKAGE_LIBQRTR
+	help
+	  Qualcomm Remote Filesystem Service: serves the modem's EFS
+	  partitions (modemst1, modemst2, fsg, fsc) over QRTR.
+
+	  The modem remoteproc (qcom_q6v5_mss) needs this running before it
+	  will come up, so ex_rmtfs starts it from the release.
+
+	  https://github.com/linux-msm/rmtfs

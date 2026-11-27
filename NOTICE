@@ -1,0 +1,35 @@
+nerves_system_uz801
+Copyright 2026 Nabil Servais
+
+This product includes software developed as part of the Nerves Project
+(https://github.com/nerves-project), licensed under Apache-2.0.
+
+The files in this repository are licensed under Apache-2.0 unless a file says
+otherwise. A *built* firmware image is an aggregate of many separately licensed
+components, and building one downloads, and in places executes, third-party
+source that is not covered by this repository's license:
+
+  * Linux kernel: GPL-2.0 WITH Linux-syscall-note. Built from
+    https://github.com/msm8916-mainline/linux at 038b2c46, a fork of mainline
+    Linux. The configuration in linux/linux-6.6.fragment adds to the tree's own
+    arch/arm64/configs/msm8916_defconfig; the device tree patches in linux/ are
+    GPL-2.0, like the files they modify.
+
+  * Buildroot and the packages it builds: many licenses. The recipes in
+    package/libqrtr and package/rmtfs build upstream projects under those
+    projects' own licenses. Run `make legal-info` in the Buildroot output
+    directory for the manifest of a given build.
+
+  * lk2nd (https://github.com/msm8916-mainline/lk2nd, BSD-3-Clause) is the
+    bootloader this system boots under. It already lives on the device in the
+    `aboot` partition; it is neither part of this repository nor redistributed
+    with its artifacts.
+
+No proprietary firmware is part of this repository or of a built image. The
+WCNSS Wi-Fi/Bluetooth firmware and its calibration, and the modem firmware, are
+read at boot from the stick's own stock `modem` and `persist` partitions.
+
+Acknowledgements: this system was developed on top of nerves_system_s3ve3g by
+Marc Lainez (https://github.com/mlainez/nerves_system_s3ve3g), and of the
+OpenStick project for these MSM8916 sticks and its contributors
+(https://github.com/openstick/OpenStick). Thanks to both.

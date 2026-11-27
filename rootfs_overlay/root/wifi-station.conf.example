@@ -1,0 +1,13 @@
+# Wi-Fi station credentials for this UZ801.
+#
+# Copy this file to /root/wifi-station.conf and fill in the network. The file
+# is on the root filesystem, so reflashing rootfs.ext4 removes it — keep a copy
+# somewhere if you reflash often.
+#
+# The radio is 2.4 GHz only (iw phy phy0 info lists a single band), and SSIDs
+# are case-sensitive: `Livebox-06FC` is not `livebox-O6FC`.
+#
+# Omit psk for an open network.
+
+# ssid=Livebox-06FC
+# psk=your-wifi-password

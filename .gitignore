@@ -1,0 +1,41 @@
+# Build output
+/_build/
+/deps/
+/build.log
+/erl_crash.dump
+/tmp/
+
+# System build artefacts
+/output/
+local.mk
+
+# Generated flashable images (scripts/build-flash-images.sh)
+/hello_uz801/boot.img
+/hello_uz801/rootfs.ext4
+/hello_uz801/flash-images.sha256
+/hello_uz801/*.img
+/hello_uz801/*.fw
+
+# Site-specific settings: copy the .example files on the device instead of
+# committing credentials
+*.secret
+
+# Nested build output (the example app has its own build tree)
+/hello_uz801/_build/
+/hello_uz801/deps/
+/hello_uz801/.smallboot/
+
+# Device dumps and stock firmware: not this project's to redistribute.
+#   backups/openstick-*.img.gz  Debian/lk2nd partitions read off the stick
+#   uz801_<timestamp>/          full eMMC dump incl. modem/WCNSS firmware and
+#                               the persist calibration + MAC addresses
+/backups/
+/uz801_*/
+**/full_emmc.bin
+**/*.dump
+
+# Hex package tarball from `mix hex.build`
+/*.tar
+
+# Nerves tool state (container ids, cached artifact metadata)
+/.nerves/

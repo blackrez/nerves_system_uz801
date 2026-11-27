@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Nabil Servais
+#
+# SPDX-License-Identifier: Apache-2.0
+# Workaround wrapper for Apple's `container` CLI.
+#
+# On this macOS/container combination `container system status` reports
+# "apiserver is not running and not registered with launchd" and exits 1,
+# even though the apiserver is actually running and `container run` works.
+# The Nerves Container build runner interprets that as "service down" and
+# tries `container system start`, which then fails because the sandboxed
+# caller cannot rewrite ~/Library/Application Support/com.apple.container/
+# apiserver/apiserver.plist.
+#
+# Intercept only `system status`: return success when the apiserver answers
+# a trivial command. Everything else is forwarded verbatim.
+REAL_CONTAINER="${REAL_CONTAINER:-/usr/local/bin/container}"
+
+if [ "$1" = "system" ] && [ "$2" = "status" ]; then
+    if "$REAL_CONTAINER" "$@" >/dev/null 2>&1; then
+        exit 0
+    fi
+    if "$REAL_CONTAINER" list >/dev/null 2>&1; then
+        echo "container system status: apiserver is usable (workaround)" >&2
+        exit 0
+    fi
+    "$REAL_CONTAINER" "$@"
+    exit $?
+fi
+
+exec "$REAL_CONTAINER" "$@"
