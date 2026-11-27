@@ -61,7 +61,10 @@ defmodule HelloUz801.MixProject do
       {:vintage_net_qmi, "~> 0.4.5", targets: @all_targets},
 
       # The system, from the sibling checkout.
-      {:nerves_system_uz801, path: "..", runtime: false, targets: :uz801}
+      # `nerves: [compile: true]` forces a local build: the system's mix.exs declares
+      # artifact_sites (GitHub releases), so without this Nerves prefers to
+      # download the prebuilt artifact and `mix deps.compile` refuses to build.
+      {:nerves_system_uz801, path: "..", runtime: false, targets: :uz801, nerves: [compile: true]}
     ]
   end
 
