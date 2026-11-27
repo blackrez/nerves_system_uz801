@@ -409,7 +409,12 @@ artifact_sites: [
 
 ```sh
 mix nerves.system.linter                        # needs the Nerves container
-mix deps.compile nerves_system_uz801 --force    # builds the artifact tarball
+
+# The system is built from the *app* project, not from this repo: here the
+# system is the project itself, so `mix deps.compile nerves_system_uz801` says
+# "Unknown dependency". hello_uz801/ depends on it with `nerves: [compile: true]`
+# so Nerves builds it locally instead of downloading an artifact.
+( cd hello_uz801 && MIX_TARGET=uz801 mix deps.compile nerves_system_uz801 --force )
 find ~/.nerves -name 'nerves_system_uz801-portable-*.tar.gz'   # where it landed
 
 mix hex.user auth                               # once per machine
