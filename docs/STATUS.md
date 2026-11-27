@@ -382,33 +382,47 @@ Wi-Fi/BT MAC addresses, so they are neither published nor tracked here.
 
 ## Publishing
 
-The repo is prepared but **not yet released**. What is in place: Apache-2.0
-`LICENSE`, `NOTICE`, a `CHANGELOG.md` for 0.1.0, `package_files/0` in `mix.exs`
-that lists only files that exist, a `.gitignore` that keeps device dumps,
-stock firmware and build output out of the history, and no personal SSH keys in
+The repo is prepared for release. In place: Apache-2.0 `LICENSE`, `NOTICE`, a
+`CHANGELOG.md` for 0.1.0, `package_files/0` in `mix.exs` listing only files that
+exist, a `.gitignore` that keeps device dumps, stock firmware and build output
+out of the history, and no personal SSH keys in
 `hello_uz801/config/authorized_keys/`.
 
-Before `mix hex.publish`, two things are still the maintainer's call:
+A release is **two** artifacts:
 
-1. **Repository URL** — `links: %{}` in `mix.exs` carries a TODO; set it to the
-   public repo (Hex shows it on the package page).
-2. **Artifact hosting** — this system declares no `artifact_sites` in
-   `nerves_package`, so nothing uploads the build artifact anywhere. Either add
-   an artifact site (S3, GitHub releases, …) and upload the `.tar.gz` produced by
-   `mix deps.compile nerves_system_uz801`, or publish the package alone and let
-   users build the artifact locally. `mix nerves.artifact.details` prints where
-   Nerves would look for one.
+1. the Hex package `nerves_system_uz801` — source only; and
+2. the build artifact `nerves_system_uz801-portable-0.1.0-<hash>.tar.gz`
+   (~168 MB, produced by `mix deps.compile nerves_system_uz801`), uploaded as a
+   **GitHub release asset**.
 
-Local validation, in this order:
+`mix.exs` already points the artifact site at that release tag, so Nerves fetches
+`<prefix>/<artifact filename>`:
+
+```elixir
+artifact_sites: [
+  {:prefix, "https://github.com/blackrez/nerves_system_uz801/releases/download/v0.1.0"}
+]
+```
+
+`links` points at the repository, and the tag must be `v` + the contents of
+`VERSION`. The steps that need credentials are the maintainer's:
 
 ```sh
-cd .                      # the system project (this repo)
-mix hex.build             # assembles the package tarball, checks files/links
-mix nerves.artifact.details   # artifact path, checksum and configured sites
-git tag v0.1.0 && git push --tags   # version in VERSION must match
-mix hex.publish --dry-run
-mix hex.publish
+mix nerves.system.linter                        # needs the Nerves container
+mix deps.compile nerves_system_uz801 --force    # builds the artifact tarball
+find ~/.nerves -name 'nerves_system_uz801-portable-*.tar.gz'   # where it landed
+
+mix hex.user auth                               # once per machine
+git tag v0.1.0 && git push origin main --tags
+gh release create v0.1.0 --repo blackrez/nerves_system_uz801 \
+   --title v0.1.0 --notes-file CHANGELOG.md \
+   nerves_system_uz801-portable-0.1.0-*.tar.gz
+mix hex.publish                                 # only once the asset is reachable
 ```
+
+Publish the asset **before** the Hex package: a consumer that resolves the
+package first and cannot fetch the artifact falls back to building the system
+from source (Buildroot, hours).
 
 Nothing device-specific is tracked: partition dumps, full eMMC images and copies
 of the partition table stay on the machine that made them (gitignored), because
@@ -416,9 +430,9 @@ they contain Qualcomm modem/WCNSS firmware, the `persist` calibration and the
 Wi-Fi/BT MAC addresses. "Backing up and restoring the stock firmware" above
 describes how to make — and restore — such a backup with OpenStick.
 
-Release notes should state the caveats from `CHANGELOG.md` plainly: cellular data
-is wired but unverified (no SIM was available), SMS is unimplemented, and this
-lk2nd needs `fastboot continue` rather than `fastboot reboot` to leave fastboot.
+Release notes should repeat the caveats from `CHANGELOG.md`: cellular data is
+wired but unverified (no SIM was available), SMS is unimplemented, and this lk2nd
+needs `fastboot continue` rather than `fastboot reboot` to leave fastboot.
 
 ## Acknowledgements
 

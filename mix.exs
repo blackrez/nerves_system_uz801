@@ -5,7 +5,9 @@
 defmodule NervesSystemUZ801.MixProject do
   use Mix.Project
 
+  @github_organization "blackrez"
   @app :nerves_system_uz801
+  @source_url "https://github.com/#{@github_organization}/#{@app}"
   @version Path.join(__DIR__, "VERSION")
            |> File.read!()
            |> String.trim()
@@ -41,7 +43,13 @@ defmodule NervesSystemUZ801.MixProject do
       ],
       # Everything here feeds the Nerves artifact checksum, so a change to
       # any of these files never silently reuses a stale artifact.
-      checksum: package_files()
+      checksum: package_files(),
+      # The release artifact (~168 MB, the Buildroot output) is uploaded as a
+      # GitHub release asset; Nerves fetches `<prefix>/<artifact filename>`.
+      # The tag must exist and be `v#{@version}`.
+      artifact_sites: [
+        {:prefix, "#{@source_url}/releases/download/v#{@version}"}
+      ]
     ]
   end
 
@@ -64,8 +72,7 @@ defmodule NervesSystemUZ801.MixProject do
     [
       files: package_files(),
       licenses: ["Apache-2.0"],
-      # TODO: set the public repository URL before `mix hex.publish`.
-      links: %{}
+      links: %{"GitHub" => @source_url}
     ]
   end
 

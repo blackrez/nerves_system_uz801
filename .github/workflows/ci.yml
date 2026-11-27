@@ -2,28 +2,54 @@ name: CI
 
 on: [push, pull_request]
 
+env:
+  # Keep these in step with the toolchain the system is built against.
+  OTP_VERSION: "27"
+  ELIXIR_VERSION: "1.17"
+  # fwup is not in the Ubuntu archive; Nerves needs it on PATH.
+  FWUP_VERSION: "1.17.2"
+
 jobs:
   package:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
       - uses: erlef/setup-beam@v1
         with:
-          otp-version: "27"
-          elixir-version: "1.17"
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+
       - name: Install host tools
-        run: sudo apt-get update && sudo apt-get install -y fwup squashfs-tools
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools
+          curl -fsSL -o /tmp/fwup.deb \
+            "https://github.com/fwup-home/fwup/releases/download/v${FWUP_VERSION}/fwup_${FWUP_VERSION}_amd64.deb"
+          sudo dpkg -i /tmp/fwup.deb
+          fwup --version
+          mksquashfs -version | head -1
+
       - name: Fetch dependencies
         run: mix deps.get
+
       - name: Check formatting
         run: mix format --check-formatted
+
       - name: Build the Hex package
         run: mix hex.build
+
       - name: Shell syntax
         run: |
-          sh -n scripts/build-flash-images.sh
-          sh -n scripts/create-boot-img.sh
-          sh -n tool/flash-image.sh
-          sh -n tool/flash-on-linux.sh
-          sh -n tool/uz801-ota.sh
-          sh -n rootfs_overlay/usr/sbin/uz801-bringup
+          set -eux
+          for f in scripts/build-flash-images.sh scripts/create-boot-img.sh \
+                   tool/flash-image.sh tool/flash-on-linux.sh tool/uz801-ota.sh \
+                   tool/env.sh rootfs_overlay/usr/sbin/uz801-bringup; do
+            sh -n "$f"
+          done
+          # host-check-fwup.sh uses process substitution; it is bash-only.
+          bash -n scripts/host-check-fwup.sh
+
+      - name: Keep the package tarball out of the tree
+        run: test ! -e nerves_system_uz801-0.1.0.tar || rm -f nerves_system_uz801-0.1.0.tar
