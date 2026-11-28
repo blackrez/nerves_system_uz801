@@ -60,6 +60,11 @@ defmodule HelloUz801.MixProject do
       # uz801-bringup starts. Configured from /root/modem-apn.conf.
       {:vintage_net_qmi, "~> 0.4.5", targets: @all_targets},
 
+      # Vendored qmi fork: correct IPv6 current-settings TLVs (0x25-0x28) and
+      # the legacy A2-mux data-port bind this modem needs. Overrides the qmi Hex
+      # dependency that vintage_net_qmi pulls in.
+      {:qmi, path: "vendor/qmi", override: true, targets: @all_targets},
+
       # The system, from the sibling checkout.
       # `nerves: [compile: true]` forces a local build: the system's mix.exs declares
       # artifact_sites (GitHub releases), so without this Nerves prefers to
