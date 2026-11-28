@@ -8,6 +8,12 @@
 
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.10.6] - 2026-11-28
+
+* Add WDS Stop Network (0x0021) and `QMI.WirelessData.stop_network_interface/3`
+  so a data call can be torn down (needed to switch a client between IPv4 and
+  IPv6, or to retry a call on a different 3GPP profile).
+
 ## [v0.10.5] - 2026-11-28
 
 * Fix WDS Get Current Settings IPv6 parsing: the IPv6 address, gateway and DNS

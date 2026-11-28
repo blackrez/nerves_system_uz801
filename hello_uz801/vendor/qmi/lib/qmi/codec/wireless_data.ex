@@ -15,6 +15,7 @@ defmodule QMI.Codec.WirelessData do
 
   @event_report 0x0001
   @start_network_interface 0x0020
+  @stop_network_interface 0x0021
   @bind_data_port 0x0089
   @packet_service_status_ind 0x0022
   @create_profile 0x0027
@@ -38,6 +39,14 @@ defmodule QMI.Codec.WirelessData do
   """
   @type start_network_interface_opt() ::
           {:apn, String.t()} | {:profile_3gpp_index, integer()} | {:ip_family, 4 | 6}
+
+  @typedoc """
+  Options for stopping a network interface
+
+  * `:disable_autoconnect` - ask the modem not to bring the call back up by
+    itself (`0x10`). Defaults to `false`, like `qmicli --wds-stop-network`.
+  """
+  @type stop_network_interface_opt() :: {:disable_autoconnect, boolean()}
 
   @typedoc """
   Report from starting the network interface
@@ -131,6 +140,40 @@ defmodule QMI.Codec.WirelessData do
 
     %{service_id: 0x01, payload: payload, decode: &parse_start_network_interface_resp/1}
   end
+
+  @doc """
+  Ask the modem to stop a data call (WDS Stop Network Interface, 0x0021).
+
+  `packet_data_handle` is the handle returned by `start_network_interface/1`.
+  """
+  @spec stop_network_interface(non_neg_integer(), [stop_network_interface_opt()]) :: QMI.request()
+  def stop_network_interface(packet_data_handle, opts \\ [])
+      when is_integer(packet_data_handle) and packet_data_handle in 0..0xFFFFFFFF do
+    handle_tlv = <<0x01, 0x04::little-16, packet_data_handle::little-32>>
+
+    autoconnect_tlv =
+      case Keyword.get(opts, :disable_autoconnect, false) do
+        true -> <<0x10, 0x01::little-16, 1>>
+        false -> <<>>
+      end
+
+    tlvs = handle_tlv <> autoconnect_tlv
+    size = byte_size(tlvs)
+
+    %{
+      service_id: 0x01,
+      payload: [<<@stop_network_interface::little-16, size::little-16>>, tlvs],
+      decode: &parse_stop_network_interface_resp/1
+    }
+  end
+
+  defp parse_stop_network_interface_resp(
+         <<@stop_network_interface::little-16, size::little-16, tlvs::binary-size(size)>>
+       ) do
+    parse_result(tlvs)
+  end
+
+  defp parse_stop_network_interface_resp(_other), do: {:error, :unexpected_response}
 
   @doc """
   Bind the WDS data port (legacy Bind Data Port, message 0x0089).

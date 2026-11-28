@@ -58,6 +58,29 @@ defmodule QMI.WirelessData do
   end
 
   @doc """
+  Stop the data call identified by `packet_data_handle` (WDS 0x0021).
+
+  `packet_data_handle` comes from `start_network_interface/2`'s
+  `:packet_data_handle`. Stops the call only; it does not tear down any host
+  interface configuration.
+
+  ## Options
+
+  * `:disable_autoconnect` - send the Disable Autoconnect TLV (0x10) so the
+    modem does not bring the call back up on its own.
+  * `:timeout` - override the default QMI call timeout (in milliseconds).
+  """
+  @spec stop_network_interface(QMI.name(), non_neg_integer(), [
+          Codec.WirelessData.stop_network_interface_opt() | {:timeout, non_neg_integer()}
+        ]) :: :ok | {:error, term()}
+  def stop_network_interface(qmi, packet_data_handle, opts \\ []) do
+    {call_opts, request_opts} = Keyword.split(opts, [:timeout])
+
+    Codec.WirelessData.stop_network_interface(packet_data_handle, request_opts)
+    |> QMI.call(qmi, call_opts)
+  end
+
+  @doc """
   Bind the WDS data port to the modem's WDS client (legacy 0x0089).
 
   Use this before `start_network_interface/2` on BAM-DMUX/A2-mux modems. The
