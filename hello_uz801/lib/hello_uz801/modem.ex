@@ -6,10 +6,21 @@ defmodule HelloUz801.Modem do
   @moduledoc """
   Brings up cellular data over QMI.
 
-  The modem hardware is started by `/usr/sbin/uz801-bringup`, which loads
-  `qcom_q6v5_mss` and `rmnet`; `rmtfs` (ex_rmtfs) serves the modem's EFS
-  partitions so the remoteproc can boot. This module only starts the *data
-  call*, and it reads the APN at runtime so nothing is baked into the image:
+  `/usr/sbin/uz801-bringup` stages the firmware and probes `qcom_q6v5_mss` and
+  `rmnet`, but the modem remoteproc is started by `rmtfs` (ex_rmtfs), which
+  runs from this application. So the radio sequence belongs here, after
+  ex_rmtfs, not in the boot script:
+
+    1. wait for the modem's AT channel (`/dev/wwan0at0`),
+    2. write the APN into profiles 1 and 3 and enable the radio (`AT+CFUN=1`),
+    3. wait for the network to register the SIM,
+    4. expose `/dev/cdc-wdm0`, the path VintageNetQMI derives from `wwan0`,
+    5. start the data call through VintageNetQMI.
+
+  The stock firmware always boots with `CFUN=0` and a Three Hong Kong default
+  profile (`mobile.three.com.hk`), so steps 2 and 3 are required on every boot.
+
+  The APN is read at runtime so nothing is baked into the image:
 
       /root/modem-apn.conf
 
@@ -24,18 +35,35 @@ defmodule HelloUz801.Modem do
   require Logger
 
   @path "/root/modem-apn.conf"
+  @at "/dev/wwan0at0"
+  @qmi "/dev/wwan0qmi0"
+  @cdc_wdm "/dev/cdc-wdm0"
 
   @doc """
-  Starts a QMI data call using the APN in #{@path}, if that file exists.
+  Brings up the modem radio and starts a QMI data call using the APN in
+  #{@path}, if that file exists.
   """
   @spec configure_from_file(Path.t()) :: :ok
   def configure_from_file(path \\ @path) do
     case read_apn(path) do
       {:ok, apn} ->
-        # The WWAN interface appears once rmnet is loaded and the modem has
-        # booted; give VintageNet a moment before starting the data call.
-        wait_for_wwan(30)
-        start_data_call(apn)
+        Logger.info("modem: configuring radio with APN #{inspect(apn)}")
+
+        with :ok <- wait_for_at_port(90),
+             :ok <- set_radio(apn),
+             :ok <- wait_for_registration(40),
+             :ok <- link_qmi_device() do
+          wait_for_wwan(30)
+          start_data_call(apn)
+        else
+          {:error, reason} ->
+            Logger.warning(
+              "modem: radio setup failed (#{inspect(reason)}); trying VintageNet anyway"
+            )
+
+            wait_for_wwan(30)
+            start_data_call(apn)
+        end
 
       :missing ->
         Logger.info("#{path} not found; leaving the modem without a data call")
@@ -66,6 +94,85 @@ defmodule HelloUz801.Modem do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  # The remoteproc is started by ex_rmtfs, which runs concurrently with this
+  # task; the AT channel appears a few seconds after that.
+  defp wait_for_at_port(attempts) when attempts > 0 do
+    if File.exists?(@at) do
+      :ok
+    else
+      Process.sleep(1000)
+      wait_for_at_port(attempts - 1)
+    end
+  end
+
+  defp wait_for_at_port(_), do: {:error, :no_at_port}
+
+  # APN is interpolated into a shell command, so keep it to a plain token.
+  defp set_radio(apn) do
+    if String.match?(apn, ~r/^[A-Za-z0-9._-]+$/) do
+      script = """
+      ( printf 'AT+CGDCONT=1,"IPV4V6","#{apn}"\\r'; sleep 1; \
+        printf 'AT+CGDCONT=3,"IPV4V6","#{apn}"\\r'; sleep 1; \
+        printf 'AT+CFUN=1\\r'; sleep 1; \
+        printf 'AT+COPS=0\\r'; sleep 1 ) > #{@at} 2>/dev/null
+      """
+
+      case System.cmd("sh", ["-c", script], stderr_to_stdout: true) do
+        {_, 0} -> :ok
+        {out, status} -> {:error, {:at_setup, status, out}}
+      end
+    else
+      {:error, :invalid_apn}
+    end
+  end
+
+  defp wait_for_registration(attempts) when attempts > 0 do
+    if registered?() do
+      Logger.info("modem: registered")
+      :ok
+    else
+      Process.sleep(3000)
+      wait_for_registration(attempts - 1)
+    end
+  end
+
+  defp wait_for_registration(_), do: {:error, :not_registered}
+
+  defp registered?() do
+    script = """
+    rm -f /tmp/uz801-at.out
+    ( printf 'AT+CEREG?\\r'; sleep 1 ) > #{@at} 2>/dev/null &
+    cat #{@at} > /tmp/uz801-at.out 2>/dev/null &
+    p=$!
+    sleep 2
+    kill $p 2>/dev/null
+    grep -q '+CEREG: 0,1' /tmp/uz801-at.out 2>/dev/null || \
+      grep -q '+CEREG: 0,5' /tmp/uz801-at.out 2>/dev/null
+    """
+
+    match?({_, 0}, System.cmd("sh", ["-c", script], stderr_to_stdout: true))
+  end
+
+  # VintageNetQMI derives its QMI control device as /dev/cdc-wdm<index> from
+  # the interface name. This modem exposes the same QMI service on a WWAN
+  # character device, so give it the name VintageNet looks for.
+  defp link_qmi_device() do
+    if File.exists?(@qmi) do
+      _ = File.rm(@cdc_wdm)
+
+      case File.ln_s(@qmi, @cdc_wdm) do
+        :ok ->
+          Logger.info("modem: #{@cdc_wdm} -> #{@qmi}")
+          :ok
+
+        {:error, reason} ->
+          {:error, {:qmi_link, reason}}
+      end
+    else
+      {:error, :no_qmi_port}
     end
   end
 
