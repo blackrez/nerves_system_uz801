@@ -15,7 +15,9 @@ defmodule HelloUz801.Modem do
     2. write the APN into profiles 1 and 3 and enable the radio (`AT+CFUN=1`),
     3. wait for the network to register the SIM,
     4. expose `/dev/cdc-wdm0`, the path VintageNetQMI derives from `wwan0`,
-    5. start the data call through VintageNetQMI.
+    5. start the IPv4 data call through VintageNetQMI,
+    6. start the IPv6 call on the modem's default profile 3 and install the
+       address, route and DNS on the host (`HelloUz801.Modem.IPv6`).
 
   The stock firmware always boots with `CFUN=0` and a Three Hong Kong default
   profile (`mobile.three.com.hk`), so steps 2 and 3 are required on every boot.
@@ -207,9 +209,20 @@ defmodule HelloUz801.Modem do
         Logger.warning("VintageNetQMI.quick_configure/1 returned #{inspect(other)}")
         :ok
     end
+
+    start_ipv6_call()
   rescue
     e ->
       Logger.warning("modem data call failed: #{Exception.message(e)}")
-      :ok
+      start_ipv6_call()
+  end
+
+  # VintageNet 0.13 cannot configure an IPv6 interface, so VintageNetQMI only
+  # ever starts the IPv4 call on profile 1. The IPv6 context lives on the
+  # modem's default profile 3 and is independent of that call, so it is
+  # started here. Failing to get it up is not fatal: IPv4 keeps working.
+  defp start_ipv6_call() do
+    _ = HelloUz801.Modem.IPv6.start()
+    :ok
   end
 end
