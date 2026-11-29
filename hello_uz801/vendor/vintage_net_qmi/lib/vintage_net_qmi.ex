@@ -30,6 +30,10 @@ defmodule VintageNetQMI do
   The following keys are supported
 
   * `:service_providers` - This is a list of service provider information
+  * `:ip_family` - `4` (default) or `6`. IPv6 starts the single data call on
+    3GPP profile 3; its address, route and DNS are applied by the application
+    because VintageNet has no IPv6 interface support. The UZ801 firmware only
+    allows one data call, so IPv4 and IPv6 cannot run at the same time.
 
   The `:service_providers` key should be set to information provided by each of
   your service providers.
@@ -121,6 +125,15 @@ defmodule VintageNetQMI do
     normalized_config = normalize(config)
     radio_technologies_preference = normalized_config.vintage_net_qmi[:only_radio_technologies]
 
+    # `:ip_family` selects the single data call's family. IPv4 (the default)
+    # is configured through DHCP as usual; IPv6 is applied to the interface by
+    # the application, since VintageNet 0.13 has no IPv6 support.
+    ip_family =
+      case normalized_config.vintage_net_qmi[:ip_family] do
+        6 -> 6
+        _ -> 4
+      end
+
     up_cmds = [
       {:fun, QMI, :configure_linux, [ifname]}
     ]
@@ -138,7 +151,8 @@ defmodule VintageNetQMI do
        [
          ifname: ifname,
          service_providers: normalized_config.vintage_net_qmi.service_providers,
-         radio_technologies: radio_technologies_preference
+         radio_technologies: radio_technologies_preference,
+         ip_family: ip_family
        ]},
       {VintageNetQMI.CellMonitor, [ifname: ifname]},
       {VintageNetQMI.SignalMonitor, [ifname: ifname]},
@@ -146,8 +160,14 @@ defmodule VintageNetQMI do
       {VintageNetQMI.MtuManager, ifname: ifname}
     ]
 
-    # QMI uses DHCP to report IP addresses, gateway, DNS, etc.
-    ipv4_config = %{ipv4: %{method: :dhcp}, hostname: Map.get(config, :hostname)}
+    # QMI uses DHCP to report IPv4 addresses, gateway, DNS, etc. In IPv6 mode
+    # there is no IPv4 on the call, so only bring the link up: the address and
+    # routes are applied from WDS Get Current Settings by the application.
+    ipv4_config =
+      case ip_family do
+        6 -> %{ipv4: %{method: :disabled}}
+        _ -> %{ipv4: %{method: :dhcp}, hostname: Map.get(config, :hostname)}
+      end
 
     config =
       %RawConfig{

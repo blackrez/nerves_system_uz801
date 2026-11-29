@@ -11,5 +11,10 @@
 #
 # The modem itself is started by /usr/sbin/uz801-bringup (qcom_q6v5_mss plus
 # rmtfs); this file only selects the data call.
+#
+# ip_family selects the single data call's family: 4 (default, IPv4 over
+# DHCP) or 6 (IPv6 only). The firmware cannot run both at the same time, so
+# IPv6 mode gives up IPv4.
 
 # apn=orange
+# ip_family=4

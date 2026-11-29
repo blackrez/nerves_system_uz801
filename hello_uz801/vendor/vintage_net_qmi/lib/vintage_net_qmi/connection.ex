@@ -55,6 +55,7 @@ defmodule VintageNetQMI.Connection do
     ifname = Keyword.fetch!(args, :ifname)
     providers = Keyword.fetch!(args, :service_providers)
     radio_technologies = Keyword.get(args, :radio_technologies)
+    ip_family = Keyword.get(args, :ip_family, 4)
 
     iccid_property = mobile_prop(ifname, "iccid")
     VintageNet.subscribe(iccid_property)
@@ -68,6 +69,7 @@ defmodule VintageNetQMI.Connection do
         iccid: iccid,
         connect_retry_interval: 30_000,
         radio_technologies: radio_technologies,
+        ip_family: ip_family,
         configuration: Configuration.new()
       }
       |> try_to_configure_modem()
@@ -148,7 +150,11 @@ defmodule VintageNetQMI.Connection do
   end
 
   defp try_to_connect(state) do
-    three_3gpp_profile_index = 1
+    # IPv4 uses profile 1. The UZ801's IPv6 call is accepted on profile 3 (the
+    # IPV4V6 profile the firmware keeps for itself) and needs the family TLV;
+    # the IPv4 request stays exactly as it was (profile only, no TLV).
+    three_3gpp_profile_index = if state.ip_family == 6, do: 3, else: 1
+    family_opt = if state.ip_family == 6, do: [ip_family: 6], else: []
     iccid = state.iccid
     providers = state.service_providers
 
@@ -158,9 +164,9 @@ defmodule VintageNetQMI.Connection do
          :ok <- set_roaming_allowed_for_provider(provider, three_3gpp_profile_index, state),
          :ok <- set_data_format(state),
          {:ok, _} <-
-           WirelessData.start_network_interface(state.qmi,
-             apn: provider.apn,
-             profile_3gpp_index: three_3gpp_profile_index
+           WirelessData.start_network_interface(
+             state.qmi,
+             [apn: provider.apn, profile_3gpp_index: three_3gpp_profile_index] ++ family_opt
            ) do
       Logger.info("[VintageNetQMI]: network started. Waiting on DHCP")
       state

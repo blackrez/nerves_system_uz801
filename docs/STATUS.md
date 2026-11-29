@@ -349,12 +349,19 @@ the slot the modem registers on LTE and the data path works:
   `10.x/30` from the modem, DNS resolves through `192.168.10.110`, and TCP
   to `1.1.1.1:80` connects. `VintageNet` reports `:lan` (address
   configured); the app does not depend on `:internet`.
-* **IPv6 is still blocked.** The firmware auto-activates its `IPV4V6`
-  context 3 (`AT+CGPADDR=3` shows an IPv6 address), so a QMI start on
-  profile 3 returns `:no_effect` and `get_current_settings(6)` has no call
-  to read: the address, prefix and gateway never reach the host, and no
-  Router Advertisements arrive when the AT address is configured by hand.
-  `HelloUz801.Modem.IPv6` therefore keeps retrying and gives up.
+* **IPv6 is a mode, not an addition**: the firmware allows only one data
+  call. `/root/modem-apn.conf` accepts `ip_family=6` to make that call IPv6
+  (3GPP profile 3, `ip_family: 6`); `HelloUz801.Modem.IPv6` then applies the
+  address/prefix, default route and DNS from WDS Get Current Settings
+  (VintageNet 0.13 has no IPv6 interface support). Verified on the device:
+  DNS over IPv6 works against the network resolver and
+  `2001:4860:4860::8888`. IPv4 is unavailable in this mode.
+  Simultaneous IPv4+IPv6 is not possible: binding a second call to a
+  different data port (A2_MUX_RMNET1, SIO `0x0E05`) does lift the modem's
+  `policy_mismatch` and the IPv6 call comes up next to the IPv4 one with its
+  own settings, but the firmware does not bridge the second call's data path
+  (WDS Tx packets stay 0 and no reply arrives on any of the eight BAM-DMUX
+  channels), so only the primary call carries traffic.
 
 **SMS** is not available: the `qmi` library implements control, device
 management, NAS, UIM and WDS but has no WMS module, and no WMS service appears

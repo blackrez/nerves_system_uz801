@@ -40,6 +40,7 @@ defmodule HelloUz801.Modem do
   @at "/dev/wwan0at0"
   @qmi "/dev/wwan0qmi0"
   @cdc_wdm "/dev/cdc-wdm0"
+  @ifname "wwan0"
 
   @doc """
   Brings up the modem radio and starts a QMI data call using the APN in
@@ -48,15 +49,15 @@ defmodule HelloUz801.Modem do
   @spec configure_from_file(Path.t()) :: :ok
   def configure_from_file(path \\ @path) do
     case read_apn(path) do
-      {:ok, apn} ->
-        Logger.info("modem: configuring radio with APN #{inspect(apn)}")
+      {:ok, %{apn: apn, ip_family: ip_family}} ->
+        Logger.info("modem: configuring radio with APN #{inspect(apn)} (IPv#{ip_family})")
 
         with :ok <- wait_for_at_port(90),
              :ok <- set_radio(apn),
              :ok <- wait_for_registration(40),
              :ok <- link_qmi_device() do
           wait_for_wwan(30)
-          start_data_call(apn)
+          start_data_call(apn, ip_family)
         else
           {:error, reason} ->
             Logger.warning(
@@ -64,7 +65,7 @@ defmodule HelloUz801.Modem do
             )
 
             wait_for_wwan(30)
-            start_data_call(apn)
+            start_data_call(apn, ip_family)
         end
 
       :missing ->
@@ -80,22 +81,55 @@ defmodule HelloUz801.Modem do
   defp read_apn(path) do
     case File.read(path) do
       {:ok, body} ->
-        body
-        |> String.split("\n")
-        |> Enum.map(&String.trim/1)
-        |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#")))
-        |> Enum.find_value(:missing, fn line ->
-          case String.split(line, "=", parts: 2) do
-            ["apn", value] -> {:ok, String.trim(value)}
-            _ -> nil
-          end
-        end)
+        lines =
+          body
+          |> String.split("\n")
+          |> Enum.map(&String.trim/1)
+          |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#")))
+
+        case read_apn_value(lines) do
+          nil -> :missing
+          apn -> {:ok, %{apn: apn, ip_family: read_ip_family(lines)}}
+        end
 
       {:error, :enoent} ->
         :missing
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  defp read_apn_value(lines) do
+    Enum.find_value(lines, fn line ->
+      case String.split(line, "=", parts: 2) do
+        ["apn", value] -> String.trim(value)
+        _ -> nil
+      end
+    end)
+  end
+
+  # `ip_family=6` selects the IPv6-only data call; anything else (or a missing
+  # line) keeps the default IPv4 call.
+  defp read_ip_family(lines) do
+    value =
+      Enum.find_value(lines, "4", fn line ->
+        case String.split(line, "=", parts: 2) do
+          ["ip_family", value] -> String.trim(value)
+          _ -> nil
+        end
+      end)
+
+    case value do
+      "6" ->
+        6
+
+      "4" ->
+        4
+
+      other ->
+        Logger.warning("modem: ignoring ip_family=#{inspect(other)} (expected 4 or 6)")
+        4
     end
   end
 
@@ -198,31 +232,43 @@ defmodule HelloUz801.Modem do
 
   defp wait_for_wwan(_), do: :ok
 
-  defp start_data_call(apn) do
-    Logger.info("starting modem data call with APN #{inspect(apn)}")
+  defp start_data_call(apn, ip_family) do
+    Logger.info("starting modem data call with APN #{inspect(apn)} (IPv#{ip_family})")
 
-    case VintageNetQMI.quick_configure(apn) do
+    configure_vintage_net(apn, ip_family)
+
+    # VintageNet 0.13 has no IPv6 interface support: in IPv6 mode the address,
+    # route and DNS come from WDS Get Current Settings and are applied to the
+    # interface here. In IPv4 mode DHCP does it.
+    if ip_family == 6 do
+      _ = HelloUz801.Modem.IPv6.start()
+    end
+
+    :ok
+  rescue
+    e ->
+      Logger.warning("modem data call failed: #{Exception.message(e)}")
+      :ok
+  end
+
+  # The UZ801 firmware allows only one data call at a time, so `ip_family`
+  # picks what that call is instead of adding a second one.
+  defp configure_vintage_net(apn, ip_family) do
+    config = %{
+      type: VintageNetQMI,
+      vintage_net_qmi: %{
+        service_providers: [%{apn: apn}],
+        ip_family: ip_family
+      }
+    }
+
+    case VintageNet.configure(@ifname, config) do
       :ok ->
         :ok
 
       other ->
-        Logger.warning("VintageNetQMI.quick_configure/1 returned #{inspect(other)}")
+        Logger.warning("VintageNet.configure/2 returned #{inspect(other)}")
         :ok
     end
-
-    start_ipv6_call()
-  rescue
-    e ->
-      Logger.warning("modem data call failed: #{Exception.message(e)}")
-      start_ipv6_call()
-  end
-
-  # VintageNet 0.13 cannot configure an IPv6 interface, so VintageNetQMI only
-  # ever starts the IPv4 call on profile 1. The IPv6 context lives on the
-  # modem's default profile 3 and is independent of that call, so it is
-  # started here. Failing to get it up is not fatal: IPv4 keeps working.
-  defp start_ipv6_call() do
-    _ = HelloUz801.Modem.IPv6.start()
-    :ok
   end
 end

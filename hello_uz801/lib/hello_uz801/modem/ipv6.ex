@@ -4,62 +4,40 @@
 
 defmodule HelloUz801.Modem.IPv6 do
   @moduledoc """
-  Brings up the IPv6 half of the modem data call and applies it to the host.
+  Applies the modem's IPv6 data call to the host.
 
-  VintageNet 0.13 has no IPv6 interface support, so `VintageNetQMI` only ever
-  starts an IPv4 call: 3GPP profile 1 with `ip_family: 4`. The UZ801's modem
-  reports `IPV4V6` on profile 3 (the default context, which both the stock
-  firmware and `HelloUz801.Modem`'s `AT+CGDCONT` setup leave in place), so the
-  IPv6 call can be started over QMI without disturbing the IPv4 call that
-  VintageNet owns:
+  The UZ801 firmware allows only one QMI data call at a time, so IPv6 is a
+  mode rather than an addition. When `/root/modem-apn.conf` sets
+  `ip_family=6`, the vendored `VintageNetQMI` starts the single bearer as
+  IPv6 on 3GPP profile 3, and this module does the host half because
+  VintageNet 0.13 has no IPv6 interface support:
 
-    1. start the call on profile 3 with `ip_family: 6`, binding the legacy
-       A2_MUX_RMNET0 data port the BAM-DMUX firmware expects first,
-    2. read the assigned address, prefix, gateway, MTU and DNS servers from
-       WDS Get Current Settings (IPv6),
-    3. apply them to `wwan0` (`ip -6 addr replace`, a default route via the
-       advertised gateway) and add the DNS servers to the VM's resolver.
+    1. read the assigned address, prefix, gateway, MTU and DNS servers from
+       WDS Get Current Settings (IPv6) on the client that owns the call,
+    2. apply them to `wwan0` (`ip -6 addr replace`, a default route via the
+       advertised gateway),
+    3. add the DNS servers to the VM's resolver.
 
   Every step is idempotent (`addr replace` / `route replace`), so re-running
-  this on a reconnect is safe. `stop/0` tears the call down again, which is
-  what a switch back to IPv4-only would need.
+  this is safe. `stop/0` removes what `start/1` installed.
 
-  ## The stock firmware's auto-activated context
-
-  The UZ801's stock modem firmware brings its default `IPV4V6` PDP context up
-  by itself as soon as it attaches (`AT+CGACT?` reports context 3 active, and
-  `AT+CGPADDR=3` an IPv6 address). A QMI Start Network Interface on profile 3
-  then answers `:no_effect`, and WDS Get Current Settings on the same QMI
-  client reports the VintageNet IPv4 call instead — with or without a packet
-  data handle. When that happens this module returns `:no_ipv6_settings` and
-  leaves the host alone, because the only handle on that IPv6 address is the
-  AT channel; the address/route/DNS pair only becomes available over QMI when
-  the modem lets the start through (observed after the context was
-  deactivated). The data path is a separate problem anyway: nothing reaches
-  `wwan0` until BAM-DMUX/A2-mux forwarding and DHCP work.
+  In the default `ip_family=4` mode this module is not called: `wwan0` is
+  configured through DHCP as usual. IPv4 and IPv6 cannot run at the same time
+  on this firmware — the data path only serves the primary call. See
+  `docs/STATUS.md`.
   """
 
   require Logger
 
   @ifname "wwan0"
 
-  # The modem's default 3GPP profile. It is the one that answers with
-  # `IPV4V6`, and the one whose IPv6 call the firmware accepts while profile 1
-  # is already in use for VintageNet's IPv4 call (which returns `:no_effect`
-  # on profile 1 for that reason).
-  @profile 3
-
-  # A2_MUX_RMNET0: the SIO port the UZ801's BAM-DMUX firmware expects on the
-  # legacy Bind Data Port request before a call starts.
-  @data_port 0x0E04
-
   @doc """
-  Start the IPv6 call and apply the result to the host.
+  Read the IPv6 call's settings and apply them to the host.
 
   Options:
 
   * `:attempts` - attempts before giving up while the modem is not ready
-    (default `6`)
+    (default `24`)
   * `:delay` - milliseconds to wait between attempts (default `5_000`)
   """
   @spec start(keyword()) :: :ok | {:error, term()}
@@ -70,21 +48,11 @@ defmodule HelloUz801.Modem.IPv6 do
   end
 
   @doc """
-  Stop the IPv6 call and remove the address and route installed by `start/1`.
-
-  Returns `:ok` when there was no IPv6 call to stop.
+  Remove the address and route installed by `start/1`.
   """
-  @spec stop(keyword()) :: :ok | {:error, term()}
-  def stop(opts \\ []) do
-    case :persistent_term.get({__MODULE__, :packet_data_handle}, nil) do
-      nil ->
-        :ok
-
-      handle ->
-        :persistent_term.erase({__MODULE__, :packet_data_handle})
-        _ = uninstall()
-        QMI.WirelessData.stop_network_interface(qmi_name(), handle, call_opts(opts))
-    end
+  @spec stop() :: :ok | {:error, term()}
+  def stop() do
+    uninstall()
   end
 
   @doc """
@@ -96,73 +64,33 @@ defmodule HelloUz801.Modem.IPv6 do
   end
 
   defp attempt(attempts, delay) do
-    case start_call() do
+    case read_settings() do
       {:ok, settings} ->
         install(settings)
 
       {:error, reason} when attempts > 1 ->
         # VintageNetQMI starts the modem's QMI instance asynchronously after
-        # `VintageNet.configure/2` returns, so the first attempts can land
-        # before there is anything to call.
-        Logger.debug("modem: IPv6 call not up yet (#{inspect(reason)}), retrying")
+        # `VintageNet.configure/2` returns, and the call takes a while to come
+        # up, so the first attempts can land before there is anything to read.
+        Logger.debug("modem: IPv6 settings not available yet (#{inspect(reason)}), retrying")
         Process.sleep(delay)
         attempt(attempts - 1, delay)
 
       {:error, reason} ->
-        Logger.warning("modem: IPv6 call failed: #{inspect(reason)}")
+        Logger.warning("modem: no IPv6 settings: #{inspect(reason)}")
         {:error, reason}
     end
   end
 
-  defp start_call() do
+  defp read_settings() do
     # The QMI driver exits when the modem's QMI instance or its client-id
     # cache is not running (which is the normal state right after boot), so
     # turn that exit into a retryable error instead of taking the boot task
     # down with it.
-    guarded(fn -> start_and_read(qmi_name()) end)
-  end
-
-  defp start_and_read(qmi) do
-    case start_result(qmi) do
-      {:ok, handle} -> read_settings(qmi, handle)
-      other -> other
-    end
-  end
-
-  defp start_result(qmi) do
-    case QMI.WirelessData.start_network_interface(qmi,
-           profile_3gpp_index: @profile,
-           ip_family: 6,
-           data_port: @data_port,
-           timeout: 30_000
-         ) do
-      {:ok, %{packet_data_handle: handle}} ->
-        :persistent_term.put({__MODULE__, :packet_data_handle}, handle)
-        {:ok, handle}
-
-      # The modem answers `:no_effect` when it has already activated this
-      # context by itself; the call is up, so the current settings are worth a
-      # read. (On the stock UZ801 firmware this is what happens on every boot
-      # and the settings then describe the IPv4 call; see the moduledoc.)
-      {:error, :no_effect} ->
-        {:ok, nil}
-
-      other ->
-        other
-    end
-  end
-
-  defp read_settings(qmi, nil) do
-    QMI.WirelessData.get_current_settings(qmi, 6, timeout: 15_000)
-    |> with_ipv6_address()
-  end
-
-  defp read_settings(qmi, handle) do
-    QMI.WirelessData.get_current_settings(qmi, 6,
-      packet_data_handle: handle,
-      timeout: 15_000
-    )
-    |> with_ipv6_address()
+    guarded(fn ->
+      QMI.WirelessData.get_current_settings(qmi_name(), 6, timeout: 15_000)
+      |> with_ipv6_address()
+    end)
   end
 
   defp with_ipv6_address({:ok, settings}) do
@@ -188,6 +116,7 @@ defmodule HelloUz801.Modem.IPv6 do
          :ok <- route(settings) do
       :persistent_term.put({__MODULE__, :settings}, settings)
       add_name_servers(settings)
+      reapply_dns(settings)
 
       Logger.info(
         "modem: IPv6 #{address}/#{prefix} on #{@ifname}" <>
@@ -196,6 +125,21 @@ defmodule HelloUz801.Modem.IPv6 do
 
       :ok
     end
+  end
+
+  # VintageNet owns `/etc/resolv.conf` and rewrites the VM's resolver when the
+  # interface settles shortly after the call comes up, which can drop the name
+  # servers added here. Re-apply them a few times while that settles.
+  defp reapply_dns(settings) do
+    _ =
+      Task.start(fn ->
+        for _ <- 1..4 do
+          Process.sleep(10_000)
+          add_name_servers(settings)
+        end
+      end)
+
+    :ok
   end
 
   defp uninstall() do
@@ -235,8 +179,8 @@ defmodule HelloUz801.Modem.IPv6 do
 
   # `/etc/resolv.conf` belongs to VintageNet (it rewrites the file from the
   # interface configurations it knows about), so the IPv6 name servers are
-  # added to the VM's own resolver instead. IPv4 name servers keep resolving
-  # everything even when this does not take.
+  # added to the VM's own resolver instead. In IPv6 mode there is no IPv4
+  # fallback, so this is what the application's DNS lookups use.
   defp add_name_servers(settings) do
     settings
     |> Map.take([:ipv6_primary_dns, :ipv6_secondary_dns])
@@ -247,24 +191,18 @@ defmodule HelloUz801.Modem.IPv6 do
 
   defp add_name_server(address) do
     with {:ok, ip} <- :inet.parse_address(String.to_charlist(address)) do
-      # OTP's nameserver entries are `{IP, Port}`; only IPv4 had a lookup
-      # short-cut for this, so an IPv6 tuple has to be passed explicitly.
+      # The resolver takes the bare address; a `{IP, port}` tuple makes
+      # `:inet_db.add_ns/1` return `:error`.
       case :inet_db.add_ns(ip) do
         :ok ->
           :ok
 
         other ->
-          Logger.debug(
+          Logger.warning(
             "modem: could not add IPv6 DNS #{address} to the resolver: #{inspect(other)}"
           )
       end
     end
-  end
-
-  defp call_opts(opts) do
-    opts
-    |> Keyword.take([:timeout])
-    |> Keyword.put_new(:timeout, 10_000)
   end
 
   defp qmi_name(), do: VintageNetQMI.qmi_name(@ifname)
