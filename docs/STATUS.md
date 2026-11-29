@@ -363,6 +363,9 @@ the slot the modem registers on LTE and the data path works:
   (WDS Tx packets stay 0 and no reply arrives on any of the eight BAM-DMUX
   channels), so only the primary call carries traffic.
 
+`/root/modem-apn.conf` lives on the writable rootfs, so every OTA or flash
+removes it; write it again afterwards (the `.example` ships next to it).
+
 **SMS** is not available: the `qmi` library implements control, device
 management, NAS, UIM and WDS but has no WMS module, and no WMS service appears
 in the modem's service list. To add it later, either write a WMS client on
@@ -410,7 +413,7 @@ Wi-Fi/BT MAC addresses, so they are neither published nor tracked here.
 ## Publishing
 
 The repo is prepared for release. In place: Apache-2.0 `LICENSE`, `NOTICE`, a
-`CHANGELOG.md` for 0.1.0, `package_files/0` in `mix.exs` listing only files that
+`CHANGELOG.md` up to 0.2.0, `package_files/0` in `mix.exs` listing only files that
 exist, a `.gitignore` that keeps device dumps, stock firmware and build output
 out of the history, and no personal SSH keys in
 `hello_uz801/config/authorized_keys/`.
@@ -418,7 +421,7 @@ out of the history, and no personal SSH keys in
 A release is **two** artifacts:
 
 1. the Hex package `nerves_system_uz801` — source only; and
-2. the build artifact `nerves_system_uz801-portable-0.1.0-<hash>.tar.gz`
+2. the build artifact `nerves_system_uz801-portable-0.2.0-<hash>.tar.gz`
    (~168 MB, produced by `mix deps.compile nerves_system_uz801`), uploaded as a
    **GitHub release asset**.
 
@@ -427,7 +430,7 @@ A release is **two** artifacts:
 
 ```elixir
 artifact_sites: [
-  {:prefix, "https://github.com/blackrez/nerves_system_uz801/releases/download/v0.1.0"}
+  {:prefix, "https://github.com/blackrez/nerves_system_uz801/releases/download/v0.2.0"}
 ]
 ```
 
@@ -445,10 +448,10 @@ mix nerves.system.linter                        # needs the Nerves container
 find ~/.nerves -name 'nerves_system_uz801-portable-*.tar.gz'   # where it landed
 
 mix hex.user auth                               # once per machine
-git tag v0.1.0 && git push origin main --tags
-gh release create v0.1.0 --repo blackrez/nerves_system_uz801 \
-   --title v0.1.0 --notes-file CHANGELOG.md \
-   nerves_system_uz801-portable-0.1.0-*.tar.gz
+git tag v0.2.0 && git push origin main --tags
+gh release create v0.2.0 --repo blackrez/nerves_system_uz801 \
+   --title v0.2.0 --notes-file CHANGELOG.md \
+   nerves_system_uz801-portable-0.2.0-*.tar.gz
 mix hex.publish                                 # only once the asset is reachable
 ```
 
@@ -462,9 +465,10 @@ they contain Qualcomm modem/WCNSS firmware, the `persist` calibration and the
 Wi-Fi/BT MAC addresses. "Backing up and restoring the stock firmware" above
 describes how to make — and restore — such a backup with OpenStick.
 
-Release notes should repeat the caveats from `CHANGELOG.md`: cellular data is
-wired but unverified (no SIM was available), SMS is unimplemented, and this lk2nd
-needs `fastboot continue` rather than `fastboot reboot` to leave fastboot.
+Release notes should repeat the caveats from `CHANGELOG.md`: the firmware
+allows only one data call, so cellular data is IPv4 (default) or IPv6
+(`ip_family=6`) but not both; SMS is unimplemented; and this lk2nd needs
+`fastboot continue` rather than `fastboot reboot` to leave fastboot.
 
 ## Acknowledgements
 

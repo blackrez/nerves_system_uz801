@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.2.0 (2026-11-29)
+
+Cellular data is verified end to end on the device, and IPv6 is available as an
+opt-in mode.
+
+### Modem and cellular data
+
+- The stock modem firmware leaves its data path in 802.3 (Ethernet) framing
+  while the mainline `bam-dmux` netdev is raw IP, so every frame was dropped and
+  DHCP never answered. The vendored `vintage_net_qmi` now sends WDA
+  `Set Data Format` (raw IP, `BAM-DMUX` endpoint) from
+  `Connection.try_to_connect/1` just before starting the bearer, like
+  ModemManager. Verified: DHCP lease `10.x/30`, DNS `192.168.10.110`, TCP to
+  `1.1.1.1:80`.
+- `HelloUz801.Modem` drives the radio and QMI setup: it waits for the AT port,
+  writes the APN into profiles 1 and 3, enables the radio, waits for
+  registration, then links the WWAN QMI device to the `/dev/cdc-wdm0` name
+  VintageNetQMI expects.
+- The vendored `qmi` fork adds the IPv6 current-settings TLVs and a legacy
+  A2-mux data-port bind.
+
+### IPv6-only mode
+
+- `/root/modem-apn.conf` accepts `ip_family=6`. The vendored
+  `vintage_net_qmi` then starts the single bearer on 3GPP profile 3 with the
+  IP-family TLV and disables the IPv4 DHCP client; `HelloUz801.Modem.IPv6`
+  applies the address, prefix, default route and DNS from WDS Get Current
+  Settings to `wwan0`. Verified: global address and default route,
+  DNS-over-IPv6 replies, and AAAA resolution at boot.
+- The firmware allows only one data call, so IPv4 and IPv6 cannot run at the
+  same time. Binding a second call to another data port lifts the modem's
+  `policy_mismatch`, but the second call's data path is not bridged by the
+  firmware (WDS Tx packets stay 0 on all eight BAM-DMUX channels). The details
+  are in `docs/STATUS.md`.
+
+### Known limitations
+
+- One data call: IPv4 (default) or IPv6 (`ip_family=6`), not both.
+- SMS is not implemented: the `qmi` library has no WMS module.
+- `fastboot reboot` leaves this lk2nd in fastboot — use `fastboot continue`.
+
 ## 0.1.0 (2026-11-27)
 
 Initial release of the Nerves system for the **Yiming UZ801 v3.0** 4G modem stick

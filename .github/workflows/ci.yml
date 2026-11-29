@@ -52,4 +52,4 @@ jobs:
           bash -n scripts/host-check-fwup.sh
 
       - name: Keep the package tarball out of the tree
-        run: test ! -e nerves_system_uz801-0.1.0.tar || rm -f nerves_system_uz801-0.1.0.tar
+        run: rm -f nerves_system_uz801-*.tar

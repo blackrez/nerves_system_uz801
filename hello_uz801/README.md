@@ -76,7 +76,7 @@ Both files live on the writable rootfs and are wiped by a reflash. Only
 | File | Contents |
 | --- | --- |
 | `/root/wifi-station.conf` | `ssid=…` / `psk=…` for the Wi-Fi station, from `wifi-station.conf.example`. The radio is **2.4 GHz only** and SSIDs are case-sensitive. |
-| `/root/modem-apn.conf` | `apn=…` for cellular data (`orange`, `slf`, `ebouygues`, `free`), from `modem-apn.conf.example`. Needs a SIM. |
+| `/root/modem-apn.conf` | `apn=…` for cellular data (`orange`, `slf`, `ebouygues`, `free`), plus optional `ip_family=4` (default) or `6` (IPv6 only), from `modem-apn.conf.example`. Needs a SIM. |
 
 `HelloUz801.Wifi` and `HelloUz801.Modem` read them at boot, so credentials are
 never compiled into the image. `uz801-bringup` logs

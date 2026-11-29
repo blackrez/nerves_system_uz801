@@ -22,7 +22,7 @@ no nested partition table.
 | SSH / IEx | working — `ssh nabil@<device>` (keys in the app's `config/authorized_keys/`) |
 | Wi-Fi | working — station on 2.4 GHz only (`wcn36xx` on the WCNSS remoteproc) |
 | Modem | running — remoteproc up, `rmtfs` serving it, QMI services enumerable |
-| Cellular data | wired, unverified — needs a SIM (see `docs/STATUS.md`) |
+| Cellular data | working — IPv4 (DHCP) by default; opt-in IPv6-only mode (`ip_family=6`); see `docs/STATUS.md` |
 | Firmware updates | A/B OTA over the network (`tool/uz801-ota.sh` → `HelloUz801.Ota`), automatic rollback; fastboot remains the recovery path |
 
 ## Build
@@ -106,7 +106,9 @@ reflash**; templates ship next to them:
 
 - `/root/wifi-station.conf` — Wi-Fi station (`ssid=`, `psk=`); see the
   `.example` file. The radio is 2.4 GHz only.
-- `/root/modem-apn.conf` — cellular data APN (`apn=`); see the `.example` file.
+- `/root/modem-apn.conf` — cellular data APN (`apn=`) and, optionally,
+  `ip_family=4` (default, IPv4 over DHCP) or `ip_family=6` (IPv6 only); see the
+  `.example` file.
 
 Diagnostics without a console: `uz801-bringup` writes its trace, the UDC state,
 the remoteproc states and `dmesg` to `/diag.log`, readable with
