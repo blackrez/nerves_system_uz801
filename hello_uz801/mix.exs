@@ -58,7 +58,10 @@ defmodule HelloUz801.MixProject do
 
       # Cellular data over QMI: brings up rmnet links on the modem that
       # uz801-bringup starts. Configured from /root/modem-apn.conf.
-      {:vintage_net_qmi, "~> 0.4.5", targets: @all_targets},
+      # Vendored vintage_net_qmi: sets the modem's WDA data format to raw IP
+      # before starting a bearer. The UZ801 firmware defaults to 802.3
+      # (Ethernet), which the mainline bam-dmux netdev cannot use.
+      {:vintage_net_qmi, path: "vendor/vintage_net_qmi", override: true, targets: @all_targets},
 
       # Vendored qmi fork: correct IPv6 current-settings TLVs (0x25-0x28) and
       # the legacy A2-mux data-port bind this modem needs. Overrides the qmi Hex

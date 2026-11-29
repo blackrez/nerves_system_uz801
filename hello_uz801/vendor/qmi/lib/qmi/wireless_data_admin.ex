@@ -22,11 +22,11 @@ defmodule QMI.WirelessDataAdmin do
       {:ok, %{link_layer_protocol: :raw_ip}} =
         QMI.WirelessDataAdmin.get_data_format(MyApp.QMI)
   """
-  @spec get_data_format(QMI.name()) ::
+  @spec get_data_format(QMI.name(), keyword()) ::
           {:ok, Codec.WirelessDataAdmin.data_format()} | {:error, atom()}
-  def get_data_format(qmi) do
+  def get_data_format(qmi, opts \\ []) do
     Codec.WirelessDataAdmin.get_data_format()
-    |> QMI.call(qmi)
+    |> QMI.call(qmi, Keyword.take(opts, [:timeout]))
   end
 
   @doc """
@@ -41,6 +41,10 @@ defmodule QMI.WirelessDataAdmin do
   * `:ul_aggregation_protocol` – uplink aggregation (default `:disabled`)
   * `:dl_aggregation_protocol` – downlink aggregation (default `:disabled`)
   * `:qos_format` – include QoS headers (default `false`)
+  * `:endpoint_type` – endpoint device type (default `2` for HSUSB; pass `5`
+    for BAM-DMUX)
+  * `:endpoint_iface_number` – interface number on the endpoint
+  * `:timeout` – QMI call timeout in milliseconds (default `5000`)
 
   ## Example
 
@@ -50,10 +54,13 @@ defmodule QMI.WirelessDataAdmin do
         dl_aggregation_protocol: :disabled
       )
   """
-  @spec set_data_format(QMI.name(), [Codec.WirelessDataAdmin.set_data_format_opt()]) ::
-          {:ok, Codec.WirelessDataAdmin.data_format()} | {:error, atom()}
+  @spec set_data_format(QMI.name(), [
+          Codec.WirelessDataAdmin.set_data_format_opt() | {:timeout, non_neg_integer()}
+        ]) :: {:ok, Codec.WirelessDataAdmin.data_format()} | {:error, atom()}
   def set_data_format(qmi, opts) do
-    Codec.WirelessDataAdmin.set_data_format(opts)
-    |> QMI.call(qmi)
+    {call_opts, request_opts} = Keyword.split(opts, [:timeout])
+
+    Codec.WirelessDataAdmin.set_data_format(request_opts)
+    |> QMI.call(qmi, call_opts)
   end
 end

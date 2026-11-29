@@ -330,15 +330,35 @@ qrtr-lookup → Subsystem control, Time, Location (PDS v2), Data system
               determination, QMI DFS, Remote file system service
 ```
 
-Only SIM-independent services appear, consistent with **no SIM inserted**. The
-data path is wired (`vintage_net_qmi`, `HelloUz801.Modem`, APN from
-`/root/modem-apn.conf`) but cannot be verified without a card: insert a SIM,
-write the APN, reboot, and confirm `wwan0` reaches `:configured`/`:internet` in
-`VintageNet.info()`.
+Only SIM-independent services appear when no card is inserted. With a SIM in
+the slot the modem registers on LTE and the data path works:
+
+* `/root/modem-apn.conf` names the APN (`apn=orange` for Orange France);
+  `HelloUz801.Modem` waits for the AT port and registration, writes the APN
+  into profiles 1 and 3, then configures `wwan0` through `VintageNetQMI`.
+* **Data format.** The stock modem firmware leaves its data path in 802.3
+  (Ethernet) framing, while the mainline `bam-dmux` netdev is raw IP: every
+  frame the host sent was dropped and DHCP never got an answer. The vendored
+  `vintage_net_qmi` sets WDA `Set Data Format` to raw IP (endpoint
+  `BAM_DMUX`, 0) in `Connection.try_to_connect/1` just before starting the
+  bearer, like ModemManager. It has to happen there: the modem only accepts
+  the change while no call is active on that QMI client, and the setting is
+  bound to the client, so reconfiguring VintageNet (which restarts the QMI
+  process) loses it.
+* **IPv4** is verified on the device: VintageNet's DHCP client leases
+  `10.x/30` from the modem, DNS resolves through `192.168.10.110`, and TCP
+  to `1.1.1.1:80` connects. `VintageNet` reports `:lan` (address
+  configured); the app does not depend on `:internet`.
+* **IPv6 is still blocked.** The firmware auto-activates its `IPV4V6`
+  context 3 (`AT+CGPADDR=3` shows an IPv6 address), so a QMI start on
+  profile 3 returns `:no_effect` and `get_current_settings(6)` has no call
+  to read: the address, prefix and gateway never reach the host, and no
+  Router Advertisements arrive when the AT address is configured by hand.
+  `HelloUz801.Modem.IPv6` therefore keeps retrying and gives up.
 
 **SMS** is not available: the `qmi` library implements control, device
-management, NAS, UIM and WDS but has no WMS module, and no WMS service appears in
-the modem's list (again, no SIM). To add it later, either write a WMS client on
+management, NAS, UIM and WDS but has no WMS module, and no WMS service appears
+in the modem's service list. To add it later, either write a WMS client on
 top of `qmi` or package libqmi's `qmicli`.
 
 Build note: the container's HTTP proxy was down during bring-up, so package
