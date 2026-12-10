@@ -21,9 +21,10 @@ CONFIG_RD_GZIP=y
 
 # --- USB networking --------------------------------------------------------
 #
-# Use the same configfs gadget as OpenStick Debian: CDC-ECM on usb0 and
-# RNDIS on usb1. The legacy g_ether gadget does not bring the UZ801's UDC
-# up reliably; the configfs gadget is created after the UDC/extcon is ready
+# Use the same configfs gadget as OpenStick Debian for the network link
+# (CDC-ECM on usb0), plus CDC-ACM so the same USB link can also carry a
+# serial port. The legacy g_ether gadget does not bring the UZ801's UDC up
+# reliably; the configfs gadget is created after the UDC/extcon is ready
 # (see rootfs_overlay/usr/sbin/uz801-bringup).
 # g_ether must stay DISABLED: it is bound by the kernel at boot and takes the
 # single UDC, so the configfs gadget created by uz801-bringup then fails to
@@ -34,9 +35,13 @@ CONFIG_RD_GZIP=y
 CONFIG_USB_CONFIGFS=y
 CONFIG_USB_CONFIGFS_ECM=y
 CONFIG_USB_CONFIGFS_RNDIS=y
+# CDC-ACM gives the gadget a serial function (/dev/ttyGS0), so a process on
+# the device can bridge a serial segment over USB without a host controller.
+CONFIG_USB_CONFIGFS_ACM=y
 CONFIG_USB_LIBCOMPOSITE=y
 CONFIG_USB_F_ECM=y
 CONFIG_USB_F_RNDIS=y
+CONFIG_USB_F_ACM=y
 CONFIG_CONFIGFS_FS=y
 
 # --- Networking ------------------------------------------------------------

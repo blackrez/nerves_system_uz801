@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### USB
+
+- `uz801-bringup` composes a CDC-ACM function (`ttyGS0`) with the CDC-ECM
+  function, and the kernel fragment enables `CONFIG_USB_CONFIGFS_ACM`. This
+  gives the USB link a serial port alongside the network interface, so an
+  application can bridge a serial segment without a USB host controller. Not
+  yet verified on hardware: the bench still reaches the board over `usb0`, so
+  there is no peer on the other side of the tty.
+
 ## 0.2.0 (2026-11-29)
 
 Cellular data is verified end to end on the device, and IPv6 is available as an
