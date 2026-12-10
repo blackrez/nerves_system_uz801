@@ -13,7 +13,7 @@ root causes below cost at least one hardware flash cycle.
 | --- | --- |
 | Boot | working — lk2nd boots the first bootable ext2 partition; the kernel mounts that slot's ext4 root |
 | A/B slots | layout migrated (`boot_a`/`rootfs_a`, `boot_b`/`rootfs_b`); switching/rollback via `HelloUz801.Ota` + `uz801-bringup` — see "A/B updates (OTA)" |
-| USB gadget | working — host sees `1d6b:0104`, `cdc_ether` binds |
+| USB gadget | working — host sees `1d6b:0104`, `cdc_ether` binds; CDC-ACM on `ttyGS0` is available for serial-bridge use (hardware verification pending) |
 | SSH / IEx | working — `ssh nabil@<device addr>`, keys in `hello_uz801/config/authorized_keys/` |
 | Wi-Fi | working — station, 2.4 GHz only |
 | Modem | running — remoteproc up, `rmtfs` serving it, QMI services visible |
@@ -182,9 +182,10 @@ GPT, and that backup is the way back to the shipped Debian.
 
 ## Access and runtime settings
 
-`uz801-bringup` creates the configfs gadget (CDC-ECM) through erlinit's
-`--pre-run-exec`, and `VintageNetDirect` serves DHCP on `usb0` with a /30
-derived from the hostname — read the host's own address and use its partner.
+`uz801-bringup` creates the configfs gadget (CDC-ECM plus CDC-ACM on
+`ttyGS0`) through erlinit's `--pre-run-exec`, and `VintageNetDirect` serves
+DHCP on `usb0` with a /30 derived from the hostname — read the host's own
+address and use its partner.
 
 Settings live on the writable rootfs and are **lost on every reflash**. Only
 templates ship in the image; copy them to the real names and fill them in:
@@ -229,6 +230,8 @@ only visible symptom over USB was an unconfigured `wlan0`.
 ## Rules that must not be broken
 
 - `CONFIG_USB_ETH` stays off — it steals the UDC from the configfs gadget.
+- `CONFIG_USB_CONFIGFS_ACM` stays on — the serial gadget function is what
+  creates `/dev/ttyGS0`.
 - `extlinux.conf` stays flat — no `label`, no `default`.
 - The boot filesystem stays 4096-byte-block ext2; the kernel stays gzipped.
 - The rootfs stays ext4 mounted by the kernel; do not bring back an initramfs.

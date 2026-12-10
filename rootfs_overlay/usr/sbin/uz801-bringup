@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Nabil Servais
 #
 # SPDX-License-Identifier: Apache-2.0
-# Create the same configfs USB gadget OpenStick Debian used: CDC-ECM on usb0
-# and RNDIS on usb1. erlinit runs this before Erlang, so VintageNetDirect
-# finds usb0.
+# Create the configfs USB gadget the board needs: CDC-ECM on usb0 for the
+# network link, and CDC-ACM on ttyGS0 so an application can use the same USB
+# link as a serial port. erlinit runs this before Erlang, so VintageNetDirect
+# finds usb0 and the tty exists for whichever process opens it.
 #
 # This script only executes after the kernel has mounted the root filesystem,
 # so it doubles as a boot-stage display on the RGB LEDs:
@@ -90,6 +91,8 @@ dump_diag() {
         done
         echo "--- gadget tree ---"
         find /sys/kernel/config/usb_gadget -maxdepth 3 2>&1 | head -60
+        echo "--- ttyGS devices ---"
+        ls -l /dev/ttyGS* 2>&1
         echo "--- dmesg tail ---"
         dmesg 2>&1 | tail -60
         echo "=== end ==="
@@ -162,18 +165,25 @@ echo "0123456789" > "$G/strings/0x409/serialnumber"
 echo "Nerves" > "$G/strings/0x409/manufacturer"
 
 mkdir -p "$G/configs/c.1/strings/0x409"
-echo "CDC ECM + RNDIS" > "$G/configs/c.1/strings/0x409/configuration"
+echo "CDC ECM + ACM" > "$G/configs/c.1/strings/0x409/configuration"
 echo 250 > "$G/configs/c.1/MaxPower"
 echo 0x80 > "$G/configs/c.1/bmAttributes"
 
-# ECM only, with explicit MAC addresses. Composing ECM and RNDIS into a single
-# configuration leaves the host in the "addressed" UDC state: it assigns an
-# address, then never accepts the configuration. A single, fully specified
-# function is the composition that enumerates.
+# ECM, with explicit MAC addresses. Composing ECM and RNDIS into a single
+# configuration left the host in the "addressed" UDC state: it assigned an
+# address, then never accepted the configuration. Keep one network function.
 mkdir -p "$G/functions/ecm.usb0"
 echo 02:1a:11:00:00:01 > "$G/functions/ecm.usb0/dev_addr"
 echo 02:1a:11:00:00:02 > "$G/functions/ecm.usb0/host_addr"
 ln -s "$G/functions/ecm.usb0" "$G/configs/c.1/ecm.usb0" 2>/dev/null || true
+
+# CDC-ACM gives the same USB link a serial function (/dev/ttyGS0), for
+# applications that bridge a serial segment over USB instead of using a host
+# controller. It composes with ECM because it is a serial function, not a
+# second network function. Without it the kernel driver exists but no tty node
+# appears.
+mkdir -p "$G/functions/acm.gs0"
+ln -s "$G/functions/acm.gs0" "$G/configs/c.1/acm.gs0" 2>/dev/null || true
 
 # The UDC may appear after this script starts (PHY/regulator/extcon probe).
 udc=""
