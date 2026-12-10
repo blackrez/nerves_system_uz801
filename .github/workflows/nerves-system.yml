@@ -1,0 +1,119 @@
+name: Nerves system
+
+# A full Buildroot build: tens of minutes of CPU and tens of gigabytes of disk.
+# Keep it out of the fast CI job; run it by hand when a change touches the
+# kernel, the rootfs overlay or the boot chain, and on release tags.
+#
+# The result is the artifact Nerves consumes (`artifact_sites` in mix.exs):
+# a tarball with the kernel, the rootfs and the toolchain staged for the target.
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (a buildroot build needs 4+ cores and ~30 GB)"
+        required: false
+        default: ubuntu-24.04
+  pull_request:
+    paths:
+      - ".github/workflows/nerves-system.yml"
+      - "Config.in"
+      - "external.mk"
+      - "fwup.conf"
+      - "fwup-ops.conf"
+      - "linux/**"
+      - "mix.exs"
+      - "mix.lock"
+      - "nerves_defconfig"
+      - "package/**"
+      - "post-build.sh"
+      - "post-createfs.sh"
+      - "rootfs_overlay/**"
+  push:
+    tags: ["v*"]
+
+env:
+  # Keep these in step with .tool-versions. A system build refuses a host/target
+  # OTP major mismatch, and the target OTP is the one nerves_defconfig selects.
+  OTP_VERSION: "29.1.2"
+  ELIXIR_VERSION: "1.20.5"
+  FWUP_VERSION: "1.17.2"
+
+jobs:
+  build:
+    name: Build the system
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
+    timeout-minutes: 360
+    concurrency:
+      group: nerves-system-${{ github.ref }}
+      cancel-in-progress: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ env.OTP_VERSION }}
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+
+      # Building a system is a task contributed by the archive, not a dependency
+      # of this repo, so nothing else installs it.
+      - name: Install the Nerves archive
+        run: mix archive.install hex nerves_bootstrap 1.17.4 --force
+
+      - name: Install host tools
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools
+          curl -fsSL -o /tmp/fwup.deb \
+            "https://github.com/fwup-home/fwup/releases/download/v${FWUP_VERSION}/fwup_${FWUP_VERSION}_amd64.deb"
+          sudo dpkg -i /tmp/fwup.deb
+          fwup --version
+          mksquashfs -version | head -1
+
+      - name: Fetch dependencies
+        run: mix deps.get
+
+      - name: Build the system
+        run: mix compile
+
+      # The fragment is only an input: assert what the built kernel resolved.
+      # A kernel that drops a function must fail here, not ship a system whose
+      # gadget is missing it.
+      - name: Assert the USB gadget functions are in the kernel config
+        run: |
+          set -eux
+          config=$(find .nerves/artifacts -path '*/build/linux-*/.config' -type f -print -quit)
+          test -n "$config"
+          grep -nE '^CONFIG_USB_(GADGET|CONFIGFS)' "$config"
+          grep -q '^CONFIG_USB_CONFIGFS=y$' "$config"
+          grep -q '^CONFIG_USB_CONFIGFS_ECM=y$' "$config"
+          grep -q '^CONFIG_USB_CONFIGFS_ACM=y$' "$config"
+
+      # The userland half: the gadget must compose the ACM function, otherwise
+      # the kernel driver is present and no tty node appears.
+      - name: Assert the gadget composes the ACM function
+        run: |
+          set -eux
+          sh -n rootfs_overlay/usr/sbin/uz801-bringup
+          grep -q 'functions/acm.gs0' rootfs_overlay/usr/sbin/uz801-bringup
+
+      # `mix compile` only populates .nerves/artifacts. The tarball that Nerves
+      # consumes is produced by this task.
+      - name: Package the system artifact
+        run: mix nerves.artifact --path .
+
+      - name: Show what was built
+        run: |
+          set -eux
+          ls -lh
+          find . -maxdepth 1 -name 'nerves_system_*.tar.gz' -ls
+
+      - name: Upload the artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nerves_system_uz801
+          path: nerves_system_*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
