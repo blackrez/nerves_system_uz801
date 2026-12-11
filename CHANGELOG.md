@@ -4,6 +4,12 @@
 
 ### USB
 
+- Add a host-mode system variant: `dr_mode = "host"` in the DTS, the chipidea
+  host controller enabled, and `uz801-bringup` skips the configfs gadget when
+  the DTS says host. The device image keeps the ECM + ACM gadget; the host
+  image has no `usb0`, runs management over `wlan0`, and is for a CDC-ECM USB
+  Ethernet adapter on an isolated OT segment. The port must be powered through
+  an OTG adapter or powered hub.
 - `uz801-bringup` composes a CDC-ACM function (`ttyGS0`) with the CDC-ECM
   function, and the kernel fragment enables `CONFIG_USB_CONFIGFS_ACM`. This
   gives the USB link a serial port alongside the network interface, so an

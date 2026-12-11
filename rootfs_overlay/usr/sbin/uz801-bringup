@@ -93,6 +93,9 @@ dump_diag() {
         find /sys/kernel/config/usb_gadget -maxdepth 3 2>&1 | head -60
         echo "--- ttyGS devices ---"
         ls -l /dev/ttyGS* 2>&1
+        echo "--- usb host devices ---"
+        ls /sys/bus/usb/devices 2>&1
+        ls /dev/bus/usb 2>&1
         echo "--- dmesg tail ---"
         dmesg 2>&1 | tail -60
         echo "=== end ==="
@@ -135,7 +138,17 @@ led_set green 0
 led_set blue 0
 led_blink green 3
 
-G=/sys/kernel/config/usb_gadget/dual
+# The role is pinned in the DTS. A device image composes the gadget; a host
+# image has no UDC, and creating the gadget would only wait 30 s and fail.
+usb_mode=""
+for f in /proc/device-tree/soc*/usb@78d9000/dr_mode; do
+    [ -f "$f" ] && usb_mode="$(tr -d '\0' < "$f")"
+done
+
+if [ "$usb_mode" = "host" ]; then
+    log "USB host mode: configfs gadget skipped"
+else
+    G=/sys/kernel/config/usb_gadget/dual
 
 # erlinit is meant to mount configfs, but do not depend on it.
 mkdir -p /sys/kernel/config 2>/dev/null || true
@@ -230,6 +243,7 @@ if echo "$udc" > "$G/UDC" 2>/dev/null; then
 else
     log "failed to bind gadget to $udc"
     led_blink red 3
+fi
 fi
 
 # --- Wi-Fi: WCNSS remoteproc + wcn36xx --------------------------------------
