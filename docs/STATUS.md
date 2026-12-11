@@ -193,6 +193,11 @@ gadget: the single port is a USB host, `usb0` does not exist, and management
 must run over `wlan0`. The port is powered through an OTG adapter or powered
 hub, and the downstream Ethernet adapter must be CDC-ECM; the userspace OT
 driver selects the ASIX AX88179B. A vendor-specific adapter needs a new driver.
+`uz801-bringup` also unbinds any kernel network driver that claimed the adapter
+(`cdc_ncm`, `cdc_ether`, `rndis_host`, `asix`, `ax88179_178a`, `r8152`,
+`cdc_subset`) before erlinit starts the BEAM: the agent claims the device from
+userspace through `usbfs`, and a bound `cdc_ncm` takes the configuration the
+claim needs (ADR 0019).
 
 Settings live on the writable rootfs and are **lost on every reflash**. Only
 templates ship in the image; copy them to the real names and fill them in:

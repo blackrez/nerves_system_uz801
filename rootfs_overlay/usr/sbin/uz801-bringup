@@ -147,6 +147,23 @@ done
 
 if [ "$usb_mode" = "host" ]; then
     log "USB host mode: configfs gadget skipped"
+
+# The OT adapter belongs to the sandboxed userspace agent, which claims it
+# through usbfs (ADR 0019). No kernel network driver may hold it: the system
+# keeps the common USB Ethernet drivers for other boards, so whatever bound at
+# enumeration is released here, before erlinit starts the BEAM. Unbinding is
+# per interface; a driver that already went away on the first unbind reports an
+# error on the rest, which is expected and silenced.
+for driver in cdc_ncm cdc_ether rndis_host asix ax88179_178a r8152 cdc_subset; do
+    dir="/sys/bus/usb/drivers/$driver"
+    [ -d "$dir" ] || continue
+    for iface in "$dir"/*:*; do
+        [ -e "$iface" ] || continue
+        if echo "${iface##*/}" > "$dir/unbind" 2>/dev/null; then
+            log "USB host mode: unbound ${iface##*/} from $driver"
+        fi
+    done
+done
 else
     G=/sys/kernel/config/usb_gadget/dual
 

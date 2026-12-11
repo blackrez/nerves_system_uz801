@@ -105,6 +105,10 @@ On a **host image** (`dr_mode = "host"`), `uz801-bringup` skips the gadget: the
 single port is a USB host, `usb0` does not exist, and management runs over
 Wi-Fi. The port must be powered through an OTG adapter or powered hub, and the
 Ethernet adapter must be CDC-ECM. The device image keeps the ECM + ACM gadget.
+In host mode `uz801-bringup` also unbinds any kernel network driver that
+claimed the adapter (`cdc_ncm`, `asix`, `r8152`, …), because the sandboxed OT
+agent claims it from userspace through `usbfs` (ADR 0019); leaving `cdc_ncm`
+bound would hide the device from the agent.
 
 Runtime settings live on the writable rootfs, so they are **lost on every
 reflash**; templates ship next to them:

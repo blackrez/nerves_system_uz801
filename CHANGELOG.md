@@ -10,6 +10,12 @@
   image has no `usb0`, runs management over `wlan0`, and is for a CDC-ECM USB
   Ethernet adapter on an isolated OT segment. The port must be powered through
   an OTG adapter or powered hub.
+- `uz801-bringup` unbinds any kernel network driver that claimed the host port's
+  adapter (`cdc_ncm`, `cdc_ether`, `rndis_host`, `asix`, `ax88179_178a`,
+  `r8152`, `cdc_subset`) before erlinit starts the BEAM. The sandboxed OT agent
+  claims the adapter from userspace through `usbfs` (ADR 0019), and a bound
+  `cdc_ncm` takes the configuration the claim needs: on the bench the AX88179B
+  came up under `cdc_ncm` as `eth0` and the agent could not touch it.
 - `uz801-bringup` composes a CDC-ACM function (`ttyGS0`) with the CDC-ECM
   function, and the kernel fragment enables `CONFIG_USB_CONFIGFS_ACM`. This
   gives the USB link a serial port alongside the network interface, so an
