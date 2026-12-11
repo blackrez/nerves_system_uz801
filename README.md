@@ -18,7 +18,7 @@ no nested partition table.
 | Feature | State |
 | --- | --- |
 | Boot | working — kernel mounts the ext4 root on p14 |
-| USB gadget | working — CDC-ECM, host sees `1d6b:0104`, `cdc_ether` |
+| USB gadget | working — device image: CDC-ECM, host sees `1d6b:0104`, `cdc_ether`; host variant: `dr_mode = "host"`, no gadget |
 | SSH / IEx | working — `ssh nabil@<device>` (keys in the app's `config/authorized_keys/`) |
 | Wi-Fi | working — station on 2.4 GHz only (`wcn36xx` on the WCNSS remoteproc) |
 | Modem | running — remoteproc up, `rmtfs` serving it, QMI services enumerable |
@@ -100,6 +100,11 @@ hostname — take the host's own address from `ip -br addr` and use its partner:
 ```sh
 ssh nabil@<other address of the /30>     # or nerves.local when mDNS resolves
 ```
+
+On a **host image** (`dr_mode = "host"`), `uz801-bringup` skips the gadget: the
+single port is a USB host, `usb0` does not exist, and management runs over
+Wi-Fi. The port must be powered through an OTG adapter or powered hub, and the
+Ethernet adapter must be CDC-ECM. The device image keeps the ECM + ACM gadget.
 
 Runtime settings live on the writable rootfs, so they are **lost on every
 reflash**; templates ship next to them:

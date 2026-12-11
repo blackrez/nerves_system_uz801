@@ -44,6 +44,18 @@ CONFIG_USB_F_RNDIS=y
 CONFIG_USB_F_ACM=y
 CONFIG_CONFIGFS_FS=y
 
+# --- USB host role ---------------------------------------------------------
+#
+# The single port can be a device (the default image) or a host (the host
+# variant), never both. The role is pinned in the DTS; the host build needs
+# the chipidea host controller and the role-switch plumbing. The gadget
+# functions stay enabled so the device image keeps working; a host image has
+# no UDC, and uz801-bringup skips the gadget when dr_mode is "host".
+CONFIG_USB_CHIPIDEA=y
+CONFIG_USB_CHIPIDEA_HOST=y
+CONFIG_USB_EHCI_HCD=y
+CONFIG_USB_ROLE_SWITCH=y
+
 # --- Networking ------------------------------------------------------------
 #
 # IPv6 is built in: VintageNet and mdns_lite expect it without a modprobe.

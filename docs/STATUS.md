@@ -13,7 +13,7 @@ root causes below cost at least one hardware flash cycle.
 | --- | --- |
 | Boot | working — lk2nd boots the first bootable ext2 partition; the kernel mounts that slot's ext4 root |
 | A/B slots | layout migrated (`boot_a`/`rootfs_a`, `boot_b`/`rootfs_b`); switching/rollback via `HelloUz801.Ota` + `uz801-bringup` — see "A/B updates (OTA)" |
-| USB gadget | working — host sees `1d6b:0104`, `cdc_ether` binds; CDC-ACM on `ttyGS0` is available for serial-bridge use (hardware verification pending) |
+| USB gadget | working — device image: host sees `1d6b:0104`, `cdc_ether` binds, CDC-ACM on `ttyGS0`; host-mode image: `dr_mode = "host"`, no gadget, management over `wlan0` |
 | SSH / IEx | working — `ssh nabil@<device addr>`, keys in `hello_uz801/config/authorized_keys/` |
 | Wi-Fi | working — station, 2.4 GHz only |
 | Modem | running — remoteproc up, `rmtfs` serving it, QMI services visible |
@@ -59,7 +59,8 @@ therefore a fresh hash — on every build.
 
 Kernel: `msm8916-mainline/linux` commit `038b2c46…`, configured from the tree's
 own `arch/arm64/configs/msm8916_defconfig` plus `linux/linux-6.6.fragment`;
-`linux/0001-…force-usb-peripheral.patch` pins the USB role and
+`linux/0001-…force-usb-host.patch` pins the USB role for the image (the device
+image keeps `peripheral`, the host variant sets `host`) and
 `linux/0002-…reserve-ramoops.patch` adds the pstore region.
 
 ### Rootfs size (and why `df` looked tiny)
@@ -187,6 +188,12 @@ GPT, and that backup is the way back to the shipped Debian.
 DHCP on `usb0` with a /30 derived from the hostname — read the host's own
 address and use its partner.
 
+On a **host image** (`dr_mode = "host"` in the DTS), `uz801-bringup` skips the
+gadget: the single port is a USB host, `usb0` does not exist, and management
+must run over `wlan0`. The port is powered through an OTG adapter or powered
+hub, and the downstream Ethernet adapter must be CDC-ECM; the userspace OT
+driver selects the ASIX AX88179B. A vendor-specific adapter needs a new driver.
+
 Settings live on the writable rootfs and are **lost on every reflash**. Only
 templates ship in the image; copy them to the real names and fill them in:
 
@@ -222,7 +229,7 @@ only visible symptom over USB was an unconfigured `wlan0`.
 | 3 | Kernel never runs | A raw 16.9 MB `Image` is refused; ship `Image.gz` and reference `linux /Image.gz`. |
 | 4 | initramfs never executed | The nested-MBR + initramfs design never booted. The kernel now mounts ext4 on p14; `kpartx`, the initramfs and `/dev/nerves-*` are gone. |
 | 5 | configfs gadget fails to bind | `CONFIG_USB_ETH=y` (g_ether) took the single UDC. **It must stay disabled.** |
-| 6 | Gadget binds but `state=not attached` | The DTS patch had dropped `extcon` (VBUS detection). Keep `dr_mode = "peripheral"` **and** `extcon` on `usb@78d9000` and the PHY. |
+| 6 | Gadget binds but `state=not attached` | The DTS patch had dropped `extcon` (VBUS detection). Keep `extcon` on `usb@78d9000` and the PHY, and pin `dr_mode` per image: `peripheral` for the gadget, `host` for an Ethernet adapter. |
 | 7 | Wi-Fi associates, gets DHCP, then deauthenticates | `RTNETLINK answers: Operation not supported` in VintageNet's RouteManager: `CONFIG_IP_ADVANCED_ROUTER` was unset, so `wlan0`'s route could not be installed beside `usb0`. Enable it plus `IP_MULTIPLE_TABLES` and `IP_ROUTE_MULTIPATH`. |
 | 8 | `cfg80211: failed to load regulatory.db` | Three separate faults: no `wireless-regdb` (`BR2_PACKAGE_WIRELESS_REGDB`); cfg80211/mac80211 built in and asking at 0.9 s before the root existed (made `=m`, loaded from bringup); and the db's signature being newer than kernel 6.6's keyring (`CONFIG_EXPERT` + `CFG80211_CERTIFICATION_ONUS` unlock the prompt, then `# CONFIG_CFG80211_REQUIRE_SIGNED_REGDB is not set`). `iw reg get` now shows `country FR: DFS-ETSI`. |
 | 9 | Reboots every ~10 min on its own, with no crash dump and a clean WDT status | `nerves_heart` is installed as ERTS's heart and `vm.args` sets `-env HEART_INIT_TIMEOUT 600`; it reboots unless the *application* sends the `init_handshake` command, which nothing did. `nerves_heart: init handshake never happened -> not receaved in 600 seconds` in `console-ramoops-0`, 22 boots in `/root/boots.log`, last heartbeat of every boot ~570 s. Fixed by calling `Nerves.Runtime.Heart.init_complete()` at the end of `HelloUz801.Application.start/2`; `Nerves.Runtime.Heart.status()` then shows `init_handshake_happened: true`. |
@@ -235,7 +242,12 @@ only visible symptom over USB was an unconfigured `wlan0`.
 - `extlinux.conf` stays flat — no `label`, no `default`.
 - The boot filesystem stays 4096-byte-block ext2; the kernel stays gzipped.
 - The rootfs stays ext4 mounted by the kernel; do not bring back an initramfs.
-- Keep `extcon` in the USB node and pin `dr_mode = "peripheral"`.
+- Keep `extcon` in the USB node on both images. The role is a deliberate
+  per-image choice: `peripheral` for the ECM + ACM gadget, `host` for a USB
+  Ethernet adapter. A host image has no `usb0`, needs VBUS from a powered OTG
+  adapter/hub, and keeps management on `wlan0`.
+- A host image's Ethernet adapter must be CDC-ECM; the userspace OT driver
+  selects the ASIX AX88179B. A vendor-specific adapter needs a new driver.
 - Do not call `VintageNet.configure/2` from an SSH exec session — it races
   VintageNet's supervision and reboots the node; write the config file and
   reboot instead.
